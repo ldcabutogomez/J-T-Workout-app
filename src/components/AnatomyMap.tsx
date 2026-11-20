@@ -73,13 +73,13 @@ function heatRgb(intensity: number): [number, number, number] {
   return [...HEAT_STOPS[HEAT_STOPS.length - 1][1]] as [number, number, number];
 }
 
-function MuscleView({ gender, view, muscles, id }: { gender: Gender; view: View; muscles: MuscleIntensityMap; id: string }) {
+function MuscleView({ gender, view, muscles, id, compact }: { gender: Gender; view: View; muscles: MuscleIntensityMap; id: string; compact: boolean }) {
   // Relative to the app's base, so it also works when the site is served from a subfolder such as GitHub Pages.
   const source = `${import.meta.env.BASE_URL}anatomy/${gender}-${view}.png`;
   const worked = MUSCLE_GROUPS.filter((group) => muscles[group]);
   return (
     <div className="min-w-0 flex-1 text-center">
-      <svg viewBox="0 0 1024 1536" className="mx-auto h-48 max-h-[42vw] w-auto max-w-full" aria-hidden="true">
+      <svg viewBox="0 0 1024 1536" className={`mx-auto w-auto max-w-full ${compact ? 'h-36 max-h-[54vw]' : 'h-48 max-h-[64vw]'}`} aria-hidden="true">
         <defs>
           <filter id={`${id}-${view}-neutral`} colorInterpolationFilters="sRGB">
             <feColorMatrix type="saturate" values="0" />
@@ -114,19 +114,20 @@ export function AnatomyMap({ gender, muscles, compact = false }: { gender: Gende
     .filter((group) => muscles[group])
     .sort((a, b) => Number(muscles[b]) - Number(muscles[a]));
   const band = (value: number) => (value >= 67 ? 'high' : value >= 34 ? 'medium' : 'low');
-  if (!worked.length) return null;
-  const description = worked.map((group) => `${MUSCLE_LABELS[group]} ${band(muscles[group] ?? 0)}`).join(', ');
+  const description = worked.length
+    ? worked.map((group) => `${MUSCLE_LABELS[group]} ${band(muscles[group] ?? 0)}`).join(', ')
+    : 'no completed sets yet';
   return (
     <figure className={`${compact ? 'mt-2 px-2 py-1' : 'mt-3 px-3 py-2'} rounded-2xl border border-line bg-sunk/60`} role="img" aria-label={`Muscles worked: ${description}`}>
       <div className="flex items-center justify-between gap-3">
         <figcaption className="eyebrow">{compact ? 'Live muscle activity' : 'Muscles worked'}</figcaption>
-        <div className="flex items-center gap-1 text-[10px] font-bold text-muted" aria-hidden="true">
-          <span>Low</span><span className="h-2 w-16 rounded-full bg-gradient-to-r from-[#ffe14d] via-[#ff9a1f] to-[#e0301e]" /><span>High</span>
-        </div>
+        {worked.length > 0
+          ? <div className="flex items-center gap-1 text-[10px] font-bold text-muted" aria-hidden="true"><span>Low</span><span className="h-2 w-16 rounded-full bg-gradient-to-r from-[#ffe14d] via-[#ff9a1f] to-[#e0301e]" /><span>High</span></div>
+          : <span className="text-[10px] font-bold text-muted">No sets logged yet</span>}
       </div>
-      <div className={`mx-auto mt-1 flex items-end justify-center gap-2 ${compact ? 'max-w-[8rem] max-h-20 overflow-hidden' : 'max-w-[18rem]'}`}>
-        <MuscleView gender={gender} view="front" muscles={muscles} id={id} />
-        <MuscleView gender={gender} view="back" muscles={muscles} id={id} />
+      <div className={`mx-auto mt-1 flex items-end justify-center gap-2 ${compact ? 'max-w-[15rem]' : 'max-w-[18rem]'}`}>
+        <MuscleView gender={gender} view="front" muscles={muscles} id={id} compact={compact} />
+        <MuscleView gender={gender} view="back" muscles={muscles} id={id} compact={compact} />
       </div>
     </figure>
   );

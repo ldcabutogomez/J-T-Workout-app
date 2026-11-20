@@ -32,6 +32,12 @@ try {
   await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: 'Today' }).click();
   await page.getByRole('button', { name: 'Start workout' }).click();
   await page.getByText('Workout in progress').waitFor();
+  const liveMap = page.locator('figure[aria-label^="Muscles worked:"]');
+  await liveMap.waitFor();
+  assert.match(await liveMap.getAttribute('aria-label'), /no completed sets yet/, 'the neutral anatomy map is present before the first set');
+  const figureHeights = await liveMap.locator('svg').evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+  assert.equal(figureHeights.length, 2, 'the map has front and back figures');
+  assert.ok(figureHeights.every((height) => height >= 100), `the figures are not clipped: ${figureHeights.join(', ')}`);
   await page.getByLabel('Swap Single Leg Press').selectOption('bulgarian-split-squat');
   await page.getByRole('heading', { name: 'Bulgarian Split Squat' }).waitFor();
   await page.getByText('Swapped from Single Leg Press').waitFor();
@@ -60,6 +66,8 @@ try {
   await firstRow.locator('input').nth(0).fill('180');
   await firstLog.click();
   await page.getByText('10 reps @ 180 lb').waitFor();
+  assert.doesNotMatch(await liveMap.getAttribute('aria-label'), /no completed sets yet/, 'logging a set updates the live muscle map');
+  assert.ok(await liveMap.locator('svg image').count() > 2, 'worked muscles add visible heat layers over the neutral figures');
 
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByText('Workout in progress').waitFor();

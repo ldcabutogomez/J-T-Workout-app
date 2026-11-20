@@ -12,7 +12,7 @@ export const NOTATION_LABEL: Record<LoadNotation, string> = {
 /** Whether history for this notation only carries over to the same machine or setup. */
 export const isSetupSpecific = (notation: LoadNotation | undefined): boolean => notation === 'machine_stack' || notation === 'cable_stack';
 
-const BODYWEIGHT = new Set(['dips', 'push-ups', 'pull-ups', 'inverted-row']);
+const BODYWEIGHT = new Set(['dips', 'push-ups', 'pull-ups', 'inverted-row', 'nordic-curl', 'reverse-nordic']);
 
 /**
  * How a load is entered for an exercise. Derived from the exercise, and written onto new sessions only:

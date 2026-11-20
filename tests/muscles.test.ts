@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { workoutActivity } from '../src/engine/activity';
-import { EXERCISE_MUSCLES, musclesForWorkout, parseMuscleIntensities } from '../src/engine/muscles';
+import { EXERCISE_MUSCLES, liveMusclesForWorkout, musclesForWorkout, parseMuscleIntensities } from '../src/engine/muscles';
 import { knownExercises } from '../src/program/extraCatalog';
-import { PRESCRIPTION_DATASET } from '../src/program/prescriptions';
+import { EXERCISE_CATALOG } from '../src/program/exerciseCatalog';
+import { getDayPrescription, PRESCRIPTION_DATASET } from '../src/program/prescriptions';
+import { createWorkoutSession, logSet, undoSet } from '../src/engine/sessionEngine';
 import type { LoggedExercise } from '../src/types';
 import { completeSession, profile } from './helpers';
 
@@ -11,6 +13,16 @@ test('every program, swap, and suggested exercise has an explicit muscle mapping
   const ids = new Set(knownExercises().map((exercise) => exercise.id));
   for (const day of PRESCRIPTION_DATASET) for (const exercise of day.exercises) ids.add(exercise.exerciseId);
   assert.deepEqual([...ids].filter((id) => !EXERCISE_MUSCLES[id]).sort(), []);
+});
+
+test('every app exercise has complete swap compatibility metadata', () => {
+  const programIds = new Set(PRESCRIPTION_DATASET.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)));
+  for (const id of programIds) assert.ok(EXERCISE_CATALOG[id], `${id} needs catalog metadata`);
+  for (const [id, entry] of Object.entries(EXERCISE_CATALOG)) {
+    assert.ok(entry.stimulus && entry.loading, `${id} needs a stimulus and loading class`);
+    assert.ok(entry.reps.min >= 1 && entry.reps.max >= entry.reps.min, `${id} needs a valid rep range`);
+    assert.ok(EXERCISE_MUSCLES[id], `${id} needs a muscle mapping`);
+  }
 });
 
 test('completed primary and secondary work becomes a normalized 1 to 100 intensity map', () => {
@@ -34,6 +46,20 @@ test('known custom names and extras count, while unknown custom exercises are ig
     { slotId: 'unknown', exerciseId: 'custom-mystery-move', exerciseName: 'Mystery Move', tier: 'T3b', status: 'work', sourceRefs: [], sets: done, isExtra: true },
   ];
   assert.deepEqual(musclesForWorkout(session), { biceps: 100, forearms: 50 });
+});
+
+test('the live map starts neutral, grows after each completed set, and recedes on undo', () => {
+  const p = profile();
+  let session = createWorkoutSession(p, getDayPrescription(1, 1, p), 1_000);
+  assert.deepEqual(liveMusclesForWorkout(session), {});
+  const squat = session.exercises.find((exercise) => exercise.slotId === 'd1-t1-primary')!;
+  session = logSet(session, squat.slotId, squat.sets[0].setId, squat.sets[0].prescribedReps, 100, 2, 2_000);
+  const first = liveMusclesForWorkout(session);
+  session = logSet(session, squat.slotId, squat.sets[1].setId, squat.sets[1].prescribedReps, 100, 2, 3_000);
+  const second = liveMusclesForWorkout(session);
+  assert.ok((first.quads ?? 0) > 0 && (second.quads ?? 0) > (first.quads ?? 0));
+  session = undoSet(session, squat.slotId, squat.sets[1].setId, 4_000);
+  assert.deepEqual(liveMusclesForWorkout(session), first);
 });
 
 test('workout posts include only the aggregate map and the public parser drops bad entries', () => {

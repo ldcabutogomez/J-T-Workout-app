@@ -70,7 +70,7 @@ define(['back-squat', 'pause-squat', 'box-squat', 'safety-bar-squat'], ['quads',
 define(['belted-squat', 'hack-squat', 'leg-press', 'single-leg-press'], ['quads', 'glutes'], ['hip_adductors']);
 define(['front-squat', 'zercher-squat', 'goblet-squat'], ['quads'], ['glutes', 'abs', 'upper_back']);
 define(['back-step-lunge', 'walking-lunge', 'bulgarian-split-squat', 'step-ups'], ['quads', 'glutes'], ['hamstrings', 'hip_abductors', 'hip_adductors']);
-define(['leg-extension'], ['quads']);
+define(['leg-extension', 'single-leg-extension', 'reverse-nordic'], ['quads']);
 
 // Hinges and posterior chain.
 define(['deadlift', '1-deficit-deadlift', '2-deficit-deadlift', 'trap-bar-deadlift'], ['glutes', 'hamstrings', 'spinal_erectors'], ['quads', 'upper_back', 'traps', 'forearms']);
@@ -79,7 +79,7 @@ define(['sumo-deadlift'], ['glutes', 'quads', 'hip_adductors'], ['hamstrings', '
 define(['romanian-deadlift', 'stiff-leg-deadlift'], ['hamstrings', 'glutes', 'spinal_erectors'], ['forearms']);
 define(['back-extension'], ['spinal_erectors', 'glutes', 'hamstrings']);
 define(['hip-thrust', 'glute-kickback'], ['glutes'], ['hamstrings']);
-define(['leg-curl'], ['hamstrings']);
+define(['leg-curl', 'seated-leg-curl', 'lying-leg-curl', 'nordic-curl'], ['hamstrings']);
 define(['hip-abduction'], ['hip_abductors', 'glutes']);
 define(['hip-adduction'], ['hip_adductors']);
 
@@ -125,6 +125,38 @@ export function musclesForWorkout(session: WorkoutSession): MuscleIntensityMap |
   const result: MuscleIntensityMap = {};
   for (const [group, score] of scores) {
     result[group] = Math.max(1, Math.round((score / max) * 100));
+  }
+  return result;
+}
+
+/**
+ * Live workout heat uses the whole workout as a fixed scale. That keeps the neutral figure visible before the first
+ * set and makes every completed/undone set change the colour, instead of normalising the first completed muscle to
+ * 100 immediately. The completed-work-only numerator means planned sets are never shown as work already performed.
+ */
+export function liveMusclesForWorkout(session: WorkoutSession): MuscleIntensityMap {
+  const planned = new Map<MuscleGroup, number>();
+  const completed = new Map<MuscleGroup, number>();
+  for (const exercise of session.exercises) {
+    const rawId = exercise.exerciseId.startsWith('custom-') ? exercise.exerciseId.slice('custom-'.length) : exercise.exerciseId;
+    const mapping = catalog[rawId];
+    if (!mapping) continue;
+    const plannedSets = exercise.sets.length;
+    const completedSets = exercise.sets.filter((set) => set.completed).length;
+    for (const group of mapping.primary) {
+      planned.set(group, (planned.get(group) ?? 0) + plannedSets);
+      completed.set(group, (completed.get(group) ?? 0) + completedSets);
+    }
+    for (const group of mapping.secondary) {
+      planned.set(group, (planned.get(group) ?? 0) + plannedSets * 0.5);
+      completed.set(group, (completed.get(group) ?? 0) + completedSets * 0.5);
+    }
+  }
+  const scale = Math.max(0, ...planned.values());
+  if (!scale) return {};
+  const result: MuscleIntensityMap = {};
+  for (const [group, score] of completed) {
+    if (score > 0) result[group] = Math.max(1, Math.min(100, Math.round((score / scale) * 100)));
   }
   return result;
 }

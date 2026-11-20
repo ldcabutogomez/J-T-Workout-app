@@ -4,10 +4,10 @@ React + TypeScript PWA (Vite). Commands: `npm run dev`, `npx tsc --noEmit`, `npm
 
 ## Exercise swaps: rules to keep
 
-- Swaps are explicit pairs in `SWAP_RULES` (`src/program/swapOptions.ts`). Every rule needs a `fit` (`direct`, `conditional`, `different`). Never infer compatibility from group membership. `different` pairs (a different movement) are applied like any other and always rescale reps.
+- Swap compatibility comes from the canonical metadata in `src/program/exerciseCatalog.ts`: replacements must share the original's stimulus and loading class. `SWAP_RULES` is generated from that metadata; curated rules may refine labels and notes but never make a different-stimulus pair compatible.
 - Never convert load between different exercises (no load factors). A swapped-in exercise suggests a load only from its own logged history.
-- A swapped main lift keeps the day's sets, reps and percentages but never the program lift's training max. Block 1 uses `profile.variationTrainingMaxes` (`${exerciseId}:${block}`); Block 2 back-offs follow the logged target-RM set. The deadlift offers only Sumo, Trap Bar and Rack Pull.
-- Reps are never changed silently. A rule's `reps` range is the replacement's own rep range: when a non-T1 slot's target falls outside it, reps are rescaled into it (a T3 uses the range as is; a T2 may run up to 4 lower, never below 5), sets stay 4, and the picker shows "Reps rescaled from X to Y". T1 swaps keep the program's reps. The one exception is a rule with an explicit `scheme` (deadlift to Romanian Deadlift or Hip Thrust): it rescales sets and reps, the picker says so, and it is unavailable on 1RM test weeks.
+- A swapped percentage-based T1 or T2a lift keeps the day's structure but never the program lift's training max. It uses `profile.variationTrainingMaxes` (`${exerciseId}:${block}`); Block 2 achieved-RM back-offs still follow the logged target set. Test slots show only catalog entries explicitly marked test-safe.
+- Reps are never changed silently. A non-T1 replacement may clamp to its supported range only when the change is at most four reps, and the picker says "Reps rescaled from X to Y". Larger gaps are incompatible. T1 swaps keep the program reps.
 - Day 3 programs Back Squat (Block 1 T1, Block 2 T2a) on the `squat` TM; Front Squat is only a swap option on Back Squat slots, with its own variation TM. This deliberately differs from the workbook, and `tests/workbookExpectations.ts` says so.
 - Duplicates are settled by `resolveDaySwaps` on final exercise ids, used by both the engine and the picker. Earlier slot wins; the loser keeps the program exercise with a `swapReview`. Program-intended repeats (EZ Bar Curl, Day 3 Block 2) are never touched.
 - Completed sets are never relabeled: `swapExercise` refuses once any set in the slot is completed, and clears all unlogged loads otherwise.
@@ -24,7 +24,7 @@ React + TypeScript PWA (Vite). Commands: `npm run dev`, `npx tsc --noEmit`, `npm
 - Backup import validation of `variationTrainingMaxes` (`src/storage/db.ts`) is not covered by a test.
 - `loadNotationFor` classifies by exercise name. Ambiguous ones (for example walking lunge) read as "notation not recorded". That fallback is an assumption.
 - A later swap can be rejected when an earlier slot's unswapped exercise happens to match it.
-- Rep ranges and the fit classification of each pair are programming judgment, not measured data.
+- Stimulus, loading class, rep ranges and main-lift/test eligibility are programming judgment, not measured data.
 
 ## Supplemental runs
 

@@ -15,14 +15,16 @@ const withSwap = (slotId: string, original: string, alternative: string, extra =
   profile({ exerciseSwaps: { [swapKey(slotId, original)]: alternative }, ...extra });
 const names = (options: ReturnType<typeof getSwapOptions>) => options?.alternatives.map((a) => a.name);
 
-test('every main lift offers its own alternatives, in work and test weeks alike', () => {
-  assert.deepEqual(names(getSwapOptions(slotOf(1, 1, 'd1-t1-primary'))), ['Pause Squat', 'Belted Squat', 'Safety Bar Squat', 'Box Squat', 'Front Squat']);
-  assert.deepEqual(names(getSwapOptions(slotOf(1, 2, 'd2-t1-primary'))), ['Pause Bench Press', 'Spoto Press', 'Sling Shot Bench', 'DB Bench Press', 'Floor Press']);
-  assert.deepEqual(names(getSwapOptions(slotOf(1, 3, 'd3-t1-primary'))), ['Pause Squat', 'Belted Squat', 'Safety Bar Squat', 'Box Squat', 'Front Squat']);
-  assert.deepEqual(names(getSwapOptions(slotOf(7, 3, 'd3-t1-primary'))), ['Sumo Deadlift', 'Trap Bar Deadlift', 'Rack Pull', 'Romanian Deadlift', 'Hip Thrust'], 'RDL and hip thrust rescale sets and reps');
-  assert.deepEqual(names(getSwapOptions(slotOf(1, 4, 'd4-t1-secondary'))), ['Bench Press', 'Pause Bench Press', 'Floor Press']);
+test('main lifts offer catalog variations with the same stimulus, and test weeks keep only test-safe choices', () => {
+  const squat = names(getSwapOptions(slotOf(1, 1, 'd1-t1-primary'))) ?? [];
+  assert.ok(['Pause Squat', 'Belted Squat', 'Safety Bar Squat', 'Box Squat', 'Front Squat', 'Zercher Squat'].every((name) => squat.includes(name)));
+  const bench = names(getSwapOptions(slotOf(1, 2, 'd2-t1-primary'))) ?? [];
+  assert.ok(['Pause Bench Press', 'Spoto Press', 'Sling Shot Bench', 'DB Bench Press', 'Floor Press', 'Close Grip Bench', 'Legs Up Bench', 'Incline Bench'].every((name) => bench.includes(name)));
+  const deadlift = names(getSwapOptions(slotOf(7, 3, 'd3-t1-primary'))) ?? [];
+  assert.ok(['1" Deficit Deadlift', '2" Deficit Deadlift', 'Sumo Deadlift', 'Trap Bar Deadlift', 'Rack Pull'].every((name) => deadlift.includes(name)));
+  assert.ok(!deadlift.includes('Romanian Deadlift') && !deadlift.includes('Hip Thrust'));
   for (const week of [1, 6, 7, 12]) assert.equal(getSwapOptions(slotOf(week, 1, 'd1-t1-primary'))?.group, 'main', `week ${week}`);
-  assert.equal(getSwapOptions(slotOf(6, 2, 'd2-t1-primary'))?.alternatives.length, 5, 'test weeks too');
+  assert.equal(getSwapOptions(slotOf(6, 2, 'd2-t1-primary'))?.alternatives.some((item) => item.id === 'db-bench-press'), false, 'DB bench is not offered for a 1RM test');
   assert.ok(getSwapOptions(slotOf(7, 3, 'd3-t1-primary'))!.alternatives.every((item) => item.fit === 'direct' || item.fit === 'conditional'));
 });
 
@@ -168,29 +170,16 @@ test('names resolve from ids, including main-lift alternatives', () => {
 test('the deadlift no longer offers leg exercises or hinges as automatic replacements', () => {
   const slot = { slotId: 'd1-t1-primary', tier: 'T1' as const, status: 'work' as const, exerciseId: 'deadlift', exerciseName: 'Deadlift' };
   const ids = getSwapOptions(slot)!.alternatives.map((item) => item.id);
-  assert.deepEqual(ids, ['sumo-deadlift', 'trap-bar-deadlift', 'rack-pull', 'romanian-deadlift', 'hip-thrust']);
-  for (const id of ['leg-press', 'hack-squat', 'bulgarian-split-squat', 'walking-lunge']) assert.ok(!ids.includes(id), id);
+  assert.deepEqual(ids, ['1-deficit-deadlift', '2-deficit-deadlift', 'sumo-deadlift', 'trap-bar-deadlift', 'rack-pull']);
+  for (const id of ['romanian-deadlift', 'hip-thrust', 'leg-press', 'hack-squat', 'bulgarian-split-squat', 'walking-lunge']) assert.ok(!ids.includes(id), id);
 });
 
-test('deadlift to RDL or hip thrust rescales sets and reps, with loads only from the replacement', () => {
-  for (const [alt, minReps, maxReps] of [['romanian-deadlift', 6, 10], ['hip-thrust', 8, 12]] as const) {
-    for (const week of [7, 8, 9, 10, 11]) {
-      const base = slotOf(week, 3, 'd3-t1-primary');
-      const swapped = slotOf(week, 3, 'd3-t1-primary', withSwap('d3-t1-primary', 'deadlift', alt));
-      assert.equal(swapped.exerciseId, alt, `${alt} wk${week}`);
-      assert.equal(swapped.swapReview, undefined);
-      assert.equal(swapped.setCount, swapped.prescribedSets.length);
-      assert.equal(swapped.repTarget, swapped.prescribedSets[0].prescribedReps);
-      assert.ok(swapped.prescribedSets.every((set) => set.prescribedReps >= minReps && set.prescribedReps <= maxReps), `${alt} wk${week} reps`);
-      const work = (s: typeof base) => s.prescribedSets.reduce((sum, set) => sum + set.prescribedReps, 0);
-      assert.ok(work(swapped) >= work(base), 'total reps never drop below the heavy scheme');
-      assert.ok(swapped.prescribedSets.filter((set) => set.type === 'backoff').every((set) => set.loadBasis.kind === 'achieved_rm' && (set.percentage ?? 2) < 1), 'back-offs stay a fraction of the logged top set');
-    }
-    const test12 = slotOf(12, 3, 'd3-t1-primary', withSwap('d3-t1-primary', 'deadlift', alt));
-    assert.equal(test12.exerciseId, 'deadlift', '1RM test week is not rescaled');
-    assert.equal(test12.swapReview?.reason, 'reps');
-    const option = getSwapOptions(slotOf(12, 3, 'd3-t1-primary'))!.alternatives.find((item) => item.id === alt)!;
-    assert.ok(option.disabledReason && option.schemeSummary);
+test('saved different-stimulus main-lift swaps fall back for review', () => {
+  for (const alt of ['romanian-deadlift', 'hip-thrust']) {
+    const slot = slotOf(7, 3, 'd3-t1-primary', withSwap('d3-t1-primary', 'deadlift', alt));
+    assert.equal(slot.exerciseId, 'deadlift');
+    assert.equal(slot.swapReview?.reason, 'ineligible');
+    assert.ok(!getSwapOptions(slotOf(7, 3, 'd3-t1-primary'))!.alternatives.some((item) => item.id === alt));
   }
 });
 
@@ -208,6 +197,6 @@ test('bench press to DB bench press: own training max, per-dumbbell loads, and n
   for (const week of [6, 12]) {
     const test = slotOf(week, 2, 'd2-t1-primary', withSwap('d2-t1-primary', 'bench-press', 'db-bench-press'));
     assert.equal(test.exerciseId, 'bench-press', `week ${week} is a test week`);
-    assert.equal(getSwapOptions(slotOf(week, 2, 'd2-t1-primary'))!.alternatives.find((item) => item.id === 'db-bench-press')?.disabledReason !== undefined, true);
+    assert.equal(getSwapOptions(slotOf(week, 2, 'd2-t1-primary'))!.alternatives.some((item) => item.id === 'db-bench-press'), false);
   }
 });

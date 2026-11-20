@@ -97,7 +97,7 @@ export interface UserProfile {
   block2ConfirmedTMs?: Partial<Record<TrainingMaxKey, number>>;
   block2ConfirmedAt?: number;
   exerciseCustomizations?: Record<string, string>;
-  /** Remembered accessory swaps: `${slotId}::${programExerciseId}` -> alternative exercise id. */
+  /** Remembered program-slot swaps: `${slotId}::${programExerciseId}` -> alternative exercise id. */
   exerciseSwaps?: Record<string, string>;
   /** Preferred stable slot order per program workout, keyed `W{week}D{day}`. */
   exerciseOrder?: Record<string, string[]>;

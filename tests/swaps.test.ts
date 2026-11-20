@@ -21,23 +21,33 @@ class MemoryStorage implements Storage {
 }
 Object.defineProperty(globalThis, 'localStorage', { value: new MemoryStorage(), configurable: true });
 
-test('accessories swap within their own group; T2a lifts stay fixed; main lifts have their own list', () => {
+test('every active program tier gets catalog-compatible swaps', () => {
   assert.equal(getSwapOptions(slotOf(1, 1, 'd1-t1-primary'))?.group, 'main', 'Tier 1 lifts are swappable too');
-  assert.equal(getSwapOptions(slotOf(1, 1, 'd1-t2a')), null);
-  assert.equal(getSwapOptions(slotOf(1, 1, 'd1-t3d')), null, 'DB Hammer Curl has no swap group');
+  assert.equal(getSwapOptions(slotOf(1, 1, 'd1-t2a'))?.group, 'main');
+  assert.ok(getSwapOptions(slotOf(1, 1, 'd1-t2a'))?.alternatives.some((item) => item.id === 'deadlift'));
+  assert.equal(getSwapOptions(slotOf(1, 1, 'd1-t3d'))?.group, 'arms');
+  assert.ok(getSwapOptions(slotOf(1, 1, 'd1-t3d'))?.alternatives.some((item) => item.id === 'biceps-curl'));
 
   const legPress = getSwapOptions(slotOf(1, 1, 'd1-t2b'))!;
   assert.equal(legPress.group, 'lower');
-  assert.ok(['hip-thrust', 'romanian-deadlift', 'bulgarian-split-squat', 'step-ups'].every((id) => legPress.alternatives.some((a) => a.id === id)));
+  assert.ok(['back-step-lunge', 'walking-lunge', 'bulgarian-split-squat', 'step-ups'].every((id) => legPress.alternatives.some((a) => a.id === id)));
+  assert.ok(!legPress.alternatives.some((a) => a.id === 'hip-thrust' || a.id === 'romanian-deadlift'));
   assert.ok(!legPress.alternatives.some((a) => a.id === 'dips' || a.id === 'pull-ups'));
 
   const incline = getSwapOptions(slotOf(1, 2, 'd2-t2b'))!;
-  assert.equal(incline.group, 'chest');
+  assert.equal(incline.group, 'push');
   assert.ok(incline.alternatives.some((a) => a.id === 'dips') && incline.alternatives.some((a) => a.id === 'db-bench-press'));
 
   const row = getSwapOptions(slotOf(1, 1, 'd1-t2c'))!;
   assert.equal(row.group, 'pull');
-  assert.ok(row.alternatives.some((a) => a.id === 'pull-ups'));
+  assert.ok(row.alternatives.some((a) => a.id === 'seated-cable-row'));
+  assert.ok(!row.alternatives.some((a) => a.id === 'pull-ups'), 'a vertical pull is not the same stimulus as a row');
+
+  for (let week = 1; week <= 12; week += 1) for (let day = 1; day <= 4; day += 1) {
+    for (const slot of getDayPrescription(week, day).exercises.filter((item) => item.status === 'work' || item.status === 'test')) {
+      assert.ok(getSwapOptions(slot), `Week ${week} Day ${day} ${slot.exerciseName} needs at least one compatible replacement`);
+    }
+  }
 });
 
 test('a swap changes identity but keeps sets, reps, and source references', () => {
@@ -52,6 +62,18 @@ test('a swap changes identity but keeps sets, reps, and source references', () =
   assert.deepEqual(swapped.prescribedSets, original.prescribedSets);
   assert.deepEqual(swapped.sourceRefs, original.sourceRefs);
   assert.equal(getSwapOptions(swapped)!.selectedId, 'bulgarian-split-squat');
+});
+
+test('a swapped percentage-based T2a lift uses only its own variation training max', () => {
+  const original = slotOf(1, 1, 'd1-t2a');
+  const key = swapKey(original.slotId, original.exerciseId);
+  const p = profile({ exerciseSwaps: { [key]: 'deadlift' } });
+  const swapped = slotOf(1, 1, 'd1-t2a', p);
+  assert.deepEqual(swapped.loadBasis, { kind: 'training_max', key: 'deadlift', block: 1, variationId: 'deadlift' });
+  assert.ok(createWorkoutSession(p, getDayPrescription(1, 1, p), 10).exercises.find((item) => item.slotId === original.slotId)!.sets.every((set) => set.load === null));
+  const withOwnMax = { ...p, variationTrainingMaxes: { 'deadlift:1': 250 } };
+  const seeded = createWorkoutSession(withOwnMax, getDayPrescription(1, 1, withOwnMax), 10).exercises.find((item) => item.slotId === original.slotId)!;
+  assert.ok(seeded.sets.every((set) => set.load === 125));
 });
 
 test('bodyweight alternatives carry a load hint', () => {
@@ -168,5 +190,5 @@ test('alternatives are limited to the slots they fit and carry a fit class', () 
   assert.equal(lateral.group, 'shoulder');
   assert.ok(lateral.alternatives.some((a) => a.id === 'cable-lateral-raise'));
   const legPress = getSwapOptions(slotOf(1, 1, 'd1-t2b'))!;
-  assert.equal(legPress.alternatives.find((a) => a.id === 'hip-abduction')?.fit, 'different');
+  assert.equal(legPress.alternatives.some((a) => a.id === 'hip-abduction'), false);
 });

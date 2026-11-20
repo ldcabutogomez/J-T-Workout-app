@@ -1,44 +1,30 @@
 import type { ExerciseSlotPrescription, LoadBasis, ProgramSetPrescription, SlotStatus, SwappedFrom, SwapReview, TierType } from '../types';
 import { slug } from '../lib/slug';
+import { EXERCISE_MUSCLES } from '../engine/muscles';
+import { EXERCISE_CATALOG, type ExerciseCatalogEntry, type ExerciseStimulus } from './exerciseCatalog';
 
 /**
- * Swaps are decided by explicit pairs: the program exercise a slot started with, and a replacement. An exercise
- * on its own says nothing about what it can replace, so there is no group-wide list and no default fit.
+ * Swaps come from explicit catalog metadata: the stimulus, loading class and supported rep range must agree. Curated
+ * pair rules below only add notes or refine a match; they cannot make a different-stimulus exercise compatible.
  */
 
-export type SwapGroup = 'chest' | 'lower' | 'pull' | 'shoulder' | 'main';
+export type SwapGroup = 'push' | 'lower' | 'pull' | 'shoulder' | 'arms' | 'core' | 'main';
 
 /** Same job, same job with a changed emphasis, or a different job (shown, but never applied automatically). */
 export type SwapFit = 'direct' | 'conditional' | 'different';
 
 export const SWAP_GROUP_LABELS: Record<SwapGroup, string> = {
-  chest: 'Chest / push',
+  push: 'Chest / push',
   lower: 'Lower body',
   pull: 'Back / pull',
   shoulder: 'Shoulders',
+  arms: 'Arms',
+  core: 'Core',
   main: 'Main lift',
 };
 
-/** Exercise identity only. What an exercise can replace lives in SWAP_RULES, per original. */
-export const EXERCISES: Record<string, { name: string; bodyweight?: boolean }> = {
-  'belted-squat': { name: 'Belted Squat' }, 'safety-bar-squat': { name: 'Safety Bar Squat' }, 'box-squat': { name: 'Box Squat' },
-  'pause-squat': { name: 'Pause Squat' }, 'sling-shot-bench': { name: 'Sling Shot Bench' }, 'pause-bench-press': { name: 'Pause Bench Press' },
-  'spoto-press': { name: 'Spoto Press' }, 'floor-press': { name: 'Floor Press' }, 'bench-press': { name: 'Bench Press' },
-  'zercher-squat': { name: 'Zercher Squat' }, 'sumo-deadlift': { name: 'Sumo Deadlift' }, 'trap-bar-deadlift': { name: 'Trap Bar Deadlift' },
-  'rack-pull': { name: 'Rack Pull' }, 'seated-military-press': { name: 'Seated Military Press' }, 'push-press': { name: 'Push Press' },
-  'db-bench-press': { name: 'DB Bench Press' }, dips: { name: 'Dips', bodyweight: true }, 'push-ups': { name: 'Push-Ups', bodyweight: true },
-  'incline-db-press': { name: 'Incline DB Press' }, 'cable-fly': { name: 'Cable Fly' }, 'db-fly': { name: 'DB Fly' },
-  'cable-chest-press': { name: 'Cable Chest Press' }, 'db-pullover': { name: 'DB Pullover' },
-  'hip-thrust': { name: 'Hip Thrust' }, 'romanian-deadlift': { name: 'Romanian Deadlift' }, 'bulgarian-split-squat': { name: 'Bulgarian Split Squat' },
-  'step-ups': { name: 'Step-Ups' }, 'goblet-squat': { name: 'Goblet Squat' }, 'front-squat': { name: 'Front Squat' }, 'walking-lunge': { name: 'Walking Lunge' },
-  'glute-kickback': { name: 'Glute Kickback' }, 'hip-abduction': { name: 'Hip Abduction' },
-  'pull-ups': { name: 'Pull-Ups', bodyweight: true }, 'inverted-row': { name: 'Inverted Row', bodyweight: true }, 'one-arm-db-row': { name: 'One-Arm DB Row' },
-  'cable-lateral-raise': { name: 'Cable Lateral Raise' }, 'upright-row': { name: 'Upright Row' },
-  'bent-over-rear-delt-fly': { name: 'Bent-Over Rear Delt Fly' },
-  'machine-pec-deck': { name: 'Machine Pec Deck' }, 'incline-db-fly': { name: 'Incline DB Fly' }, 'low-to-high-cable-fly': { name: 'Low-to-High Cable Fly' },
-  'high-to-low-cable-fly': { name: 'High-to-Low Cable Fly' }, 'reverse-pec-deck': { name: 'Reverse Pec Deck' },
-  'cable-rear-delt-fly': { name: 'Cable Rear Delt Fly' }, 'chest-supported-db-rear-delt-fly': { name: 'Chest-Supported DB Rear Delt Fly' }, 'face-pull': { name: 'Face Pull' },
-};
+/** Backward-compatible export for callers that only need exercise identity. */
+export const EXERCISES = EXERCISE_CATALOG;
 
 export interface SwapRule {
   /** Program exercise id (normalized: "flye" is "fly"). */
@@ -79,7 +65,7 @@ const D = 'direct' as const;
 const C = 'conditional' as const;
 const X = 'different' as const;
 
-export const SWAP_RULES: SwapRule[] = [
+const CURATED_RULES: SwapRule[] = [
   // Tier 1. A swapped main lift keeps that day's sets, reps and percentages; its loads never come from the program lift's TM.
   { original: 'back-squat', replacement: 'pause-squat', fit: D },
   { original: 'back-squat', replacement: 'belted-squat', fit: C, note: 'Belt-supported squat: a different load than the back squat.' },
@@ -172,17 +158,45 @@ export const SWAP_RULES: SwapRule[] = [
   ]),
 ];
 
-const GROUP_OF: Record<string, SwapGroup> = {
-  'incline-bench': 'chest', 'pec-fly': 'chest', 'db-bench-press': 'chest',
-  'single-leg-press': 'lower', 'back-step-lunge': 'lower', 'stiff-leg-deadlift': 'lower', 'leg-curl': 'lower', 'leg-extension': 'lower',
-  'chest-supported-row': 'pull', 'v-grip-cable-row': 'pull', 'v-grip-lat-pull-down': 'pull', 'lat-pull-down': 'pull',
-  'wide-grip-cable-row': 'pull', 'wide-grip-lat-pull-down': 'pull',
-  'machine-lateral-raise': 'shoulder', 'rear-delt-fly': 'shoulder',
-};
-const T1_ORIGINALS = new Set(['back-squat', 'bench-press', 'front-squat', 'deadlift', 'military-press', 'sling-shot-bench']);
-
-const SWAPPABLE_TIERS: TierType[] = ['T2b', 'T2c', 'T3a', 'T3b', 'T3c', 'T3d'];
 const normalizeId = (exerciseId: string) => exerciseId.replace(/flye/g, 'fly');
+
+function groupFor(stimulus: ExerciseStimulus | undefined): SwapGroup {
+  if (!stimulus) return 'lower';
+  if (['horizontal_press', 'chest_fly', 'pullover'].includes(stimulus)) return 'push';
+  if (['horizontal_pull', 'vertical_pull', 'shrug'].includes(stimulus)) return 'pull';
+  if (['vertical_press', 'lateral_delt', 'rear_delt'].includes(stimulus)) return 'shoulder';
+  if (['elbow_flexion', 'elbow_extension'].includes(stimulus)) return 'arms';
+  if (stimulus === 'core' || stimulus === 'carry') return 'core';
+  return 'lower';
+}
+
+const samePrimaryMuscles = (a: string, b: string): boolean => {
+  const left = EXERCISE_MUSCLES[a]?.primary ?? [];
+  const right = EXERCISE_MUSCLES[b]?.primary ?? [];
+  return left.length === right.length && left.every((muscle) => right.includes(muscle));
+};
+
+const compatiblePair = (original: ExerciseCatalogEntry, replacement: ExerciseCatalogEntry): boolean =>
+  original.stimulus === replacement.stimulus && original.loading === replacement.loading;
+
+const curatedFor = (original: string, replacement: string): SwapRule | undefined => CURATED_RULES.find((rule) =>
+  normalizeId(rule.original) === normalizeId(original) && rule.replacement === replacement);
+
+/** Every compatible catalog pair. Curated entries refine these rules but can never override stimulus compatibility. */
+export const SWAP_RULES: SwapRule[] = Object.entries(EXERCISE_CATALOG).flatMap(([originalId, original]) =>
+  Object.entries(EXERCISE_CATALOG).flatMap(([replacementId, replacement]): SwapRule[] => {
+    if (originalId === replacementId || !compatiblePair(original, replacement)) return [];
+    const curated = curatedFor(originalId, replacementId);
+    return [{
+      original: originalId,
+      replacement: replacementId,
+      fit: curated?.fit === 'direct' || samePrimaryMuscles(originalId, replacementId) ? D : C,
+      reps: replacement.reps,
+      ...(curated?.note ? { note: curated.note } : {}),
+      ...(curated?.scheme ? { scheme: curated.scheme } : {}),
+      ...(!replacement.testEligible ? { noTest: true } : {}),
+    }];
+  }));
 
 /** A replacement as the picker shows it. `disabledReason` is set when it cannot be applied to this slot today. */
 export interface SwapAlternative {
@@ -223,49 +237,54 @@ export function swapKey(slotId: string, originalExerciseId: string): string {
   return `${slotId}::${originalExerciseId}`;
 }
 
-export const exerciseInfo = (exerciseId: string): { name: string; bodyweight?: boolean } | undefined => EXERCISES[exerciseId];
-
-const T1_NAMES: Record<string, string> = {
-  'back-squat': 'Back Squat', 'bench-press': 'Bench Press', 'front-squat': 'Front Squat', deadlift: 'Deadlift',
-  'military-press': 'Military Press', 'sling-shot-bench': 'Sling Shot Bench',
-};
+export const exerciseInfo = (exerciseId: string): ExerciseCatalogEntry | undefined => EXERCISES[exerciseId];
 
 /** A readable name for an exercise id, for lists that only have the id. */
 export function exerciseNameFor(exerciseId: string): string {
-  return T1_NAMES[exerciseId] ?? EXERCISES[exerciseId]?.name
+  return EXERCISES[exerciseId]?.name
     ?? exerciseId.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
-const rulesFor = (originalId: string): SwapRule[] => SWAP_RULES.filter((rule) => rule.original === normalizeId(originalId));
+const rulesFor = (originalId: string): SwapRule[] => SWAP_RULES.filter((rule) => rule.original === originalId);
 
 /** Whether a stored swap is still a supported, automatically applicable pairing. */
 export const isSwapSupported = (originalId: string, replacementId: string): boolean =>
   rulesFor(originalId).some((rule) => rule.replacement === replacementId);
 
 const isEligibleSlot = (slot: SwappableSlot): boolean => {
-  if (slot.tier === 'T1') return slot.status === 'work' || slot.status === 'test';
-  return SWAPPABLE_TIERS.includes(slot.tier) && slot.status === 'work' && slot.loadBasis?.kind === 'user_selected';
+  return slot.status === 'work' || slot.status === 'test';
 };
 
 const repTargetOf = (slot: SwappableSlot): number | null => slot.repTarget ?? slot.targetRM ?? null;
 
-/** The rep range a non-T1 slot is held to under a rule: a T2 may go a little lower than a T3 to stay main-lift hard. */
-const slotRange = (tier: TierType, reps: { min: number; max: number }): { min: number; max: number } =>
-  tier === 'T2b' || tier === 'T2c' ? { min: Math.min(reps.min, Math.max(5, reps.min - 4)), max: reps.max } : reps;
-
 /** The rep target a non-T1 slot gets under a rule, or null when its own target already fits. */
 function rescaledTarget(tier: TierType, target: number | null, rule: SwapRule): number | null {
   if (tier === 'T1' || !rule.reps || target === null) return null;
-  const range = slotRange(tier, rule.reps);
-  const next = Math.min(range.max, Math.max(range.min, target));
+  const next = Math.min(rule.reps.max, Math.max(rule.reps.min, target));
   return next === target ? null : next;
+}
+
+const needsMainLift = (slot: SwappableSlot): boolean => slot.tier === 'T1'
+  || (slot.tier === 'T2a' && slot.loadBasis?.kind === 'training_max');
+
+/** Similar intensity allows at most a four-rep move to the replacement's supported range. */
+function incompatibility(slot: SwappableSlot, rule: SwapRule): string | undefined {
+  const replacement = EXERCISE_CATALOG[rule.replacement];
+  if (!replacement) return 'This exercise is not in the app catalog.';
+  if (needsMainLift(slot) && !replacement.mainLift) return 'This slot requires a main-lift variation.';
+  if (slot.status === 'test' && !replacement.testEligible) return 'This exercise is not used for a 1RM test.';
+  const target = repTargetOf(slot);
+  const next = rescaledTarget(slot.tier, target, rule);
+  if (target !== null && next !== null && Math.abs(next - target) > 4) {
+    return `${exerciseNameFor(rule.replacement)} uses ${rule.reps?.min}-${rule.reps?.max} reps, too far from this ${target}-rep slot.`;
+  }
+  return undefined;
 }
 
 /** Why a rule cannot be applied to this slot right now, or undefined when it can. */
 function blockedReason(slot: SwappableSlot, rule: SwapRule, finalIdsOnDay: string[]): { reason: SwapReview['reason']; detail: string } | undefined {
-  if ((rule.scheme || rule.noTest) && slot.status === 'test') {
-    return { reason: 'reps', detail: `This is a 1RM test week; ${exerciseNameFor(rule.replacement)} is not tested for a max, so it is available on the other weeks.` };
-  }
+  const incompatible = incompatibility(slot, rule);
+  if (incompatible) return { reason: 'reps', detail: incompatible };
   if (finalIdsOnDay.includes(rule.replacement)) {
     return { reason: 'duplicate', detail: `${exerciseNameFor(rule.replacement)} is already in this workout.` };
   }
@@ -287,11 +306,9 @@ export function getSwapOptions(slot: SwappableSlot, finalIdsOnDay: string[] = []
   if (!isEligibleSlot(slot)) return null;
   const original = slot.swappedFrom ?? { exerciseId: slot.exerciseId, exerciseName: slot.exerciseName };
   const isT1 = slot.tier === 'T1';
-  if (isT1 !== T1_ORIGINALS.has(original.exerciseId)) return null;
-  const rules = rulesFor(original.exerciseId);
+  const rules = rulesFor(original.exerciseId).filter((rule) => incompatibility(slot, rule) === undefined);
   if (rules.length === 0) return null;
-  const group: SwapGroup = isT1 ? 'main' : GROUP_OF[normalizeId(original.exerciseId)] ?? 'lower';
-  if (!isT1 && !GROUP_OF[normalizeId(original.exerciseId)]) return null;
+  const group: SwapGroup = isT1 || needsMainLift(slot) ? 'main' : groupFor(EXERCISE_CATALOG[original.exerciseId]?.stimulus);
   return {
     group,
     original,
@@ -354,8 +371,9 @@ function applyRule(slot: ExerciseSlotPrescription, rule: SwapRule, original: Swa
   const info = EXERCISES[rule.replacement];
   const name = exerciseNameFor(rule.replacement);
   const t1 = slot.tier === 'T1';
-  const variate = (basis: LoadBasis): LoadBasis => (t1 && basis.kind === 'training_max' ? { ...basis, variationId: rule.replacement } : basis);
-  const hint = t1
+  const trainingMaxSlot = slot.loadBasis?.kind === 'training_max' || slot.prescribedSets.some((set) => set.loadBasis.kind === 'training_max');
+  const variate = (basis: LoadBasis): LoadBasis => (basis.kind === 'training_max' ? { ...basis, variationId: rule.replacement } : basis);
+  const hint = trainingMaxSlot
     ? ` Set your own training max for ${name} to get loads; the ${original.exerciseName} training max is not used.`
     : info?.bodyweight ? ' Bodyweight: enter 0, or the added weight.' : '';
   const note = rule.note && rule.fit !== 'direct' ? ` ${rule.note}` : '';

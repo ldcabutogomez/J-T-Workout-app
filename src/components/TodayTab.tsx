@@ -25,7 +25,7 @@ import { fromDateKey, type NextWorkout } from '../engine/schedule';
 import type { CoachMessage } from '../engine/coach';
 import { currentWeekRunSummary, formatRunDistance } from '../engine/runs';
 import { computeTotalVolume } from '../engine/achievements';
-import { musclesForWorkout } from '../engine/muscles';
+import { liveMusclesForWorkout } from '../engine/muscles';
 import { AnatomyMap } from './AnatomyMap';
 import { formatWorkoutElapsed, workoutElapsedMs } from '../lib/workoutTimer';
 import { useDragMove } from '../lib/useDragMove';
@@ -352,7 +352,7 @@ function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, l
   const review = slot.swapReview;
   const notation = slot.loadNotation ?? loadNotationFor(slot.exerciseId, slot.exerciseName);
   const last = lastLoggedFor(slot.exerciseId, history);
-  const variation = slot.tier === 'T1' && slot.swappedFrom && slot.loadBasis?.kind === 'training_max' ? slot.loadBasis : null;
+  const variation = slot.swappedFrom && slot.loadBasis?.kind === 'training_max' ? slot.loadBasis : null;
   if (!options && !review) return null;
   const selected = options?.alternatives.find((item) => item.id === options.selectedId);
   const reasonOf = (item: { disabledReason?: string; fit: string }) => (item.disabledReason ? 'unavailable' : '');
@@ -484,7 +484,7 @@ function SessionProgress({ session, profile, onToggleTimer }: { session: Workout
   if (!sets.length) return null;
   const pct = Math.round((done / sets.length) * 100);
   const volume = computeTotalVolume(session);
-  const muscles = musclesForWorkout(session);
+  const muscles = liveMusclesForWorkout(session);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (session.timer?.runningSince === null) return;
@@ -510,7 +510,7 @@ function SessionProgress({ session, profile, onToggleTimer }: { session: Workout
       </div>
       </div>
     </div>
-    {muscles && <AnatomyMap gender={profile.gender ?? 'male'} muscles={muscles} compact />}
+    <AnatomyMap gender={profile.gender ?? 'male'} muscles={muscles} compact />
     </>
   );
 }
