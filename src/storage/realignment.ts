@@ -1,7 +1,7 @@
 import { sameStoredValue as same } from './sameStoredValue';
 import type { RunSession, UserProfile, WorkoutSession } from '../types';
 import { applyPosition, planRealignment, positionOf, type Realignment } from '../engine/realignment';
-import { todayKey } from '../engine/schedule';
+import { slotDate, todayKey } from '../engine/schedule';
 import { profileCycleId } from '../engine/cycles';
 import { readLock } from '../lib/lock';
 import { sanitizeProfile } from './schema';
@@ -93,7 +93,7 @@ export async function hasUndo(database: IDBDatabase, profile: UserProfile): Prom
 }
 
 /** Commit and read back a local copy before allowing the confirmation screen to appear. */
-export function stageRecovery(database: IDBDatabase, expected: UserProfile, history: WorkoutSession[], date: string, undo: boolean) {
+export function stageRecovery(database: IDBDatabase, expected: UserProfile, history: WorkoutSession[], date: string | null, undo: boolean) {
   return transaction(database, async tx => {
     const mine = selected(await records(tx), expected.id);
     const { profile, sessions } = mine;
@@ -108,7 +108,8 @@ export function stageRecovery(database: IDBDatabase, expected: UserProfile, hist
     const today = todayKey();
     const plan = planRealignment(profile, sessions, date, today, previous && positionOf(previous.profile));
     if (same(positionOf(profile), plan.position)) throw new Error('Already aligned. No workouts or dates need to change.');
-    const preview = { profileId: profile.id, date, today, zone: zone(), undo, plan, token: crypto.randomUUID() };
+    const start = slotDate(plan.position.schedule, plan.next.week, plan.next.day);
+    const preview = { profileId: profile.id, date: start, today, zone: zone(), undo, plan, token: crypto.randomUUID() };
     const copy: RecoveryCopy = { ...mine, preview };
     await read(store.put(copy, stagedKey(profile.id)));
     if (!same(copy, await read(store.get(stagedKey(profile.id))))) throw new Error('Could not verify the local backup. No changes made.');

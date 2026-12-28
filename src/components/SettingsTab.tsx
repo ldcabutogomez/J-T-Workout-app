@@ -409,6 +409,7 @@ function TrainingDays({ profile, onUpdateProfile }: { profile: UserProfile; onUp
   return (
     <div>
       <p className="mt-1 text-xs text-muted">Choose a weekday for each session. Drag a workout in Program to move it just once.</p>
+      {Object.keys(schedule.moves).length > 0 && <p className="mt-1 text-xs text-muted">Moved workouts keep their dates. After changing weekdays, realign to apply them to all unfinished workouts.</p>}
       <div className="mt-2 grid grid-cols-1 gap-2">
         {DAY_NAMES.map((name, index) => (
           <label key={name} className="flex items-center justify-between gap-3 text-sm font-bold text-ink">

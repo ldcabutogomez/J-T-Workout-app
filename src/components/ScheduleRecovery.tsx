@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarCheck, Undo2 } from 'lucide-react';
-import { cycleNumber, profileCycleId } from '../engine/cycles';
-import { slotDate, todayKey, WEEKDAY_LABELS } from '../engine/schedule';
+import { cycleNumber, historyForCycle, profileCycleId } from '../engine/cycles';
+import { ALL_SLOTS, doneSlots, fromDateKey, liftOf, slotDate, slotKey, todayKey, WEEKDAY_LABELS } from '../engine/schedule';
 import { useDialog } from '../lib/useDialog';
 import { dbService } from '../storage/db';
 import type { RecoveryPreview } from '../storage/realignment';
@@ -34,7 +34,7 @@ export function ScheduleRecovery({ profile, history, active, onSaved }: Props) {
         <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden />Realign Training Schedule
       </button>
       <p className="text-xs text-muted">{active ? 'Finish the active workout or history edit first. Your draft stays saved.'
-        : 'Resume the first unfinished workout in this cycle. Review the dates before saving.'}</p>
+        : 'Fill your four training days with the next unfinished workouts. Review the dates before saving.'}</p>
       {saved && <p className="text-sm font-bold text-ok" role="status">{saved}</p>}
       {canUndo && <button type="button" disabled={active} className="btn-secondary min-h-11 w-full text-sm"
         onClick={() => { setMode('undo'); setSaved(''); }}><Undo2 className="h-4 w-4" aria-hidden />Undo realignment</button>}
@@ -51,7 +51,8 @@ export function ScheduleRecovery({ profile, history, active, onSaved }: Props) {
 }
 
 function RecoveryDialog({ profile, history, active, undo, onSaved, onClose }: Props & { undo: boolean; onClose: () => void }) {
-  const [selected, setSelected] = useState(false);
+  const [start, setStart] = useState<'weekdays' | 'today' | 'date'>('weekdays');
+  const weekdays = [...(profile.schedule?.days ?? [])].sort((a, b) => a - b).map(day => WEEKDAY_LABELS[day]).join(' · ');
   const [date, setDate] = useState(() => todayKey());
   const [owner, setOwner] = useState(false);
   const [preview, setPreview] = useState<RecoveryPreview | null>(null);
@@ -73,7 +74,8 @@ function RecoveryDialog({ profile, history, active, undo, onSaved, onClose }: Pr
         const updated = await dbService.confirmRealignment(preview);
         onSaved(updated);
       } else {
-        setPreview(await dbService.previewRealignment(profile, history, selected ? date : todayKey(), undo));
+        const requested = start === 'date' ? date : start === 'today' ? todayKey() : null;
+        setPreview(await dbService.previewRealignment(profile, history, requested, undo));
         dialog.current?.scrollTo(0, 0);
         dialog.current?.focus();
       }
@@ -93,21 +95,26 @@ function RecoveryDialog({ profile, history, active, undo, onSaved, onClose }: Pr
           <h2 className="text-xl font-black" id="realign-title">{title}</h2>
           <p className="mt-1 text-xs text-muted">Saved position · Week {profile.currentWeek} · Day {profile.currentDay}</p>
         </header>
-        {preview ? <Preview profile={profile} preview={preview} /> : <>
+        {preview ? <Preview profile={profile} history={history} preview={preview} /> : <>
           <p>{undo ? 'Restore the schedule and program position from before your last realignment.'
-            : 'A future date may be a planned rest day. Realign only if the schedule needs to change. Completed, partial and skipped slots stay recorded.'}</p>
+            : 'Keep completed, partial and skipped workouts in place. Unfinished workouts follow program order, even across program weeks.'}</p>
           {!undo && (
             <fieldset className="space-y-1" disabled={busy}>
               <legend className="font-bold">Resume next unfinished workout</legend>
               <label className="flex min-h-12 items-center gap-3">
-                <input className="h-5 w-5" type="radio" name="resume" checked={!selected} onChange={() => setSelected(false)} />
-                Today · {todayKey()}
+                <input className="h-5 w-5" type="radio" name="resume" checked={start === 'weekdays'} onChange={() => setStart('weekdays')} />
+                <span><strong className="block">Use my four training days</strong>{weekdays}</span>
+              </label>
+              <p className="text-xs text-muted">Start on the next free training day, including today. This replaces one-time moves. A week can be shorter if days have passed or the cycle ends.</p>
+              <label className="flex min-h-12 items-center gap-3">
+                <input className="h-5 w-5" type="radio" name="resume" checked={start === 'today'} onChange={() => setStart('today')} />
+                Start today · {todayKey()}
               </label>
               <label className="flex min-h-12 items-center gap-3">
-                <input className="h-5 w-5" type="radio" name="resume" checked={selected} onChange={() => setSelected(true)} />
+                <input className="h-5 w-5" type="radio" name="resume" checked={start === 'date'} onChange={() => setStart('date')} />
                 On a selected date
               </label>
-              {selected && <input className="field max-w-full" type="date" aria-label="Resume date" min={todayKey()} value={date}
+              {start === 'date' && <input className="field max-w-full" type="date" aria-label="Resume date" min={todayKey()} value={date}
                 onChange={event => setDate(event.target.value)} />}
             </fieldset>
           )}
@@ -119,7 +126,7 @@ function RecoveryDialog({ profile, history, active, undo, onSaved, onClose }: Pr
         </>}
         {error && <p role="alert" className="alert-warn break-words">{error}</p>}
         <div className="space-y-2">
-          <button type="button" disabled={!owner || busy || active || (selected && !date)} onClick={() => void run()}
+          <button type="button" disabled={!owner || busy || active || (start === 'date' && !date)} onClick={() => void run()}
             className="btn-primary w-full disabled:opacity-50">
             {busy ? 'Verifying…' : preview ? (undo ? 'Confirm undo' : 'Confirm realignment') : 'Preview changes'}
           </button>
@@ -130,12 +137,14 @@ function RecoveryDialog({ profile, history, active, undo, onSaved, onClose }: Pr
   );
 }
 
-function Preview({ profile, preview }: { profile: UserProfile; preview: RecoveryPreview }) {
+function Preview({ profile, history, preview }: { profile: UserProfile; history: WorkoutSession[]; preview: RecoveryPreview }) {
   const { position, next, recorded, remaining, changes } = preview.plan;
   const current = profile.schedule!;
   const before = slotDate(current, next.week, next.day);
   const after = slotDate(position.schedule, next.week, next.day);
   const last = changes.at(-1);
+  const done = doneSlots(historyForCycle(history.filter(row => row.profileId === profile.id), profileCycleId(profile)));
+  const upcoming = ALL_SLOTS.filter(slot => !done.has(slotKey(slot.week, slot.day))).slice(0, 4);
   return (
     <div className="space-y-3" aria-live="polite">
       <div className="space-y-1 rounded-2xl bg-paper p-3">
@@ -145,6 +154,15 @@ function Preview({ profile, preview }: { profile: UserProfile; preview: Recovery
         <p className="font-bold text-accent-ink">Proposed date · {after}</p>
         <p className="text-xs text-muted">{preview.zone} · {preview.today}</p>
       </div>
+      {!preview.undo && <ol aria-label="Upcoming workouts" className="divide-y divide-line">
+        {upcoming.map(({ week, day }) => {
+          const date = slotDate(position.schedule, week, day);
+          return <li key={slotKey(week, day)} className="flex flex-wrap items-center justify-between gap-1 py-2 text-xs">
+            <strong>{fromDateKey(date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</strong>
+            <span>W{week} D{day} · {liftOf(week, day, profile)}</span>
+          </li>;
+        })}
+      </ol>}
       <p>{recorded.completed} completed · {recorded.partial} partial · {recorded.skipped} skipped · {remaining} unfinished</p>
       {(profile.currentWeek !== position.currentWeek || profile.currentDay !== position.currentDay || profile.cycleCompleted !== position.cycleCompleted)
         && <p className="alert-warn">The saved position will change to Week {position.currentWeek}, Day {position.currentDay}. Check your history before confirming.</p>}

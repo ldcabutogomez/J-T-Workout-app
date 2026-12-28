@@ -432,7 +432,9 @@ try {
   await cal.getByText('Plan moved to this week.').waitFor();
   await cal.getByText(/weeks? behind/).waitFor({ state: 'detached' });
   await cal.getByRole('button', { name: 'Edit week schedule' }).click();
-  assert.deepEqual(await dayOnRow('2024-05-29'), ['W1D1'], 'Day 1 lands today, not in the past');
+  assert.deepEqual(await dayOnRow('2024-05-29'), [], 'Wednesday stays a rest day');
+  assert.deepEqual(await dayOnRow('2024-05-30'), ['W1D1'], 'Day 1 lands on the next training day');
+  assert.deepEqual(await dayOnRow('2024-05-31'), ['W1D2'], 'Day 2 follows on Friday');
   assert.equal(await cal.locator('[data-slot]').filter({ hasText: 'Missed' }).count(), 0, 'nothing is missed after catching up');
   await calContext.close();
 

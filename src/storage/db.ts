@@ -716,7 +716,7 @@ export class StorageService {
     return hasUndo(await this.recoveryDatabase(), profile);
   }
 
-  previewRealignment(profile: UserProfile, history: WorkoutSession[], date: string, undo = false) {
+  previewRealignment(profile: UserProfile, history: WorkoutSession[], date: string | null = null, undo = false) {
     return this.enqueue(async () => stageRecovery(await this.recoveryDatabase(), profile, history, date, undo));
   }
 

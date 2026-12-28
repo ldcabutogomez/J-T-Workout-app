@@ -10,6 +10,7 @@ import { origin, stopPreview, waitForPreview, assertNoHorizontalClipping } from 
 register();
 const { completeSession, profile } = await import('./helpers.ts');
 const { createWorkoutSession } = await import('../src/engine/sessionEngine.ts');
+const { slotDate } = await import('../src/engine/schedule.ts');
 const { getDayPrescription } = await import('../src/program/prescriptions.ts');
 const schedule = { anchor: '2026-12-14', days: [0, 1, 3, 4], moves: { W2D2: '2026-12-09' } };
 const mine = profile({
@@ -35,13 +36,13 @@ const fixture = {
 };
 
 const dir = mkdtempSync(join(tmpdir(), 'jnt-realignment-'));
-const launch = async () => {
-  const context = await chromium.launchPersistentContext(dir, {
+const launch = async (folder = 'recovery', instant = '2026-11-29T16:00:00Z') => {
+  const context = await chromium.launchPersistentContext(join(dir, folder), {
     headless: true, viewport: { width: 390, height: 844 }, hasTouch: true, timezoneId: 'America/New_York',
     args: ['--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=127.0.0.1', '--disable-background-networking'],
   });
   context.setDefaultTimeout(6000);
-  await context.clock.setFixedTime(new Date('2026-11-29T16:00:00Z'));
+  await context.clock.setFixedTime(new Date(instant));
   return context;
 };
 let context;
@@ -69,7 +70,9 @@ const read = () => page.evaluate(() => new Promise((resolve, reject) => {
 }));
 const preview = async (undo = false, date) => {
   await tap(undo ? 'Undo realignment' : 'Realign Training Schedule');
-  if (date) {
+  if (date === 'today') {
+    await page.getByRole('radio', { name: /Start today/i }).check();
+  } else if (date) {
     await page.getByLabel('On a selected date').check();
     await page.getByLabel('Resume date').fill(date);
   }
@@ -79,24 +82,112 @@ const preview = async (undo = false, date) => {
   await page.getByText(/Local backup verified/).waitFor();
 };
 
+const seed = data => page.addInitScript(recordsByStore => {
+  if (localStorage.getItem('seeded')) return;
+  localStorage.setItem('seeded', 'yes');
+  localStorage.setItem('jnt2_locked_profile', 'fixture-a');
+  const req = indexedDB.open('JackedAndTan2_LocalDB', 3);
+  req.onupgradeneeded = () => {
+    for (const [name, records] of Object.entries(recordsByStore)) {
+      const keyPath = name === 'profiles' ? 'id' : name === 'activeSessions' ? 'profileId' : name === 'runs' ? 'runId' : 'sessionId';
+      const store = req.result.createObjectStore(name, { keyPath });
+      for (const item of records) store.put(item);
+    }
+  };
+  req.onsuccess = () => req.result.close();
+}, data);
+
+// Reproduce two gaps at the year boundary. Fixture A completed W6D1 and W6D2
+// before W5D4. Fixture B has three workouts behind them and a far-future anchor.
+async function checkFourTrainingDays() {
+  const days = [0, 1, 3, 4];
+  const a = { ...mine, currentWeek: 6, currentDay: 3,
+    schedule: { anchor: '2026-11-30', days, moves: { W5D4: '2026-12-28', W6D3: '2026-12-31', W6D4: '2027-01-01', W7D1: '2027-01-18' } } };
+  const b = { ...other, currentWeek: 1, currentDay: 4,
+    schedule: { anchor: '2027-02-01', days, moves: { W1D4: '2026-12-28' } } };
+  const logged = (lifter, indices) => indices.map((index, i) =>
+    completeSession(lifter, Math.floor(index / 4) + 1, index % 4 + 1, Date.parse('2026-11-01T17:00Z') + i * 2 * 86400000));
+  const sessions = [...logged(a, [...Array.from({ length: 19 }, (_, i) => i), 20, 21]), ...logged(b, [0, 1, 2])];
+  context = await launch('four-days', '2026-12-28T16:00:00Z');
+  page = context.pages()[0];
+  page.on('dialog', d => d.accept());
+  await seed({ ...fixture, profiles: [a, b], sessions, activeSessions: [] });
+  await page.addInitScript(() => localStorage.setItem('jnt2_last_backup_at', String(Date.now())));
+  await page.goto(origin);
+  await button('Start workout').waitFor();
+  await tap('Settings');
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  const original = await read();
+  const expected = structuredClone(original);
+  const dates = ['2026-12-28', '2026-12-29', '2026-12-31', '2027-01-01'];
+  const changeOwner = async name => {
+    await tap('Switch who uses this phone');
+    await page.getByRole('button', { name: new RegExp(name) }).tap();
+    await tap('Settings');
+  };
+
+  const visibleWeek = async label => {
+    await tap('Program');
+    await tap('Edit week schedule');
+    const week = page.getByRole('list', { name: 'Week schedule' });
+    await week.waitFor();
+    const visible = await week.locator('[data-slot]').evaluateAll(items =>
+      items.map(item => [item.closest('[data-date]').dataset.date, item.dataset.slot]));
+    await week.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await diagnostic(label);
+    await tap('Settings');
+    return visible;
+  };
+
+  for (const [index, slots] of [
+    [0, [[5, 4], [6, 3], [6, 4], [7, 1]]],
+    [1, [[1, 4], [2, 1], [2, 2], [2, 3]]],
+  ]) {
+    if (index === 1) await changeOwner(b.name);
+    await button('Realign Training Schedule').waitFor();
+    const baseline = await visibleWeek('four-days-before-' + index);
+    assert.deepEqual(baseline, index === 0
+      ? [[dates[0], 'W5D4'], [dates[2], 'W6D3'], [dates[3], 'W6D4']]
+      : [[dates[0], 'W1D4']]);
+    await preview(); // No date selection. Use the default four-day realignment.
+    await page.getByText('Proposed date · 2026-12-28').waitFor();
+    const upcoming = page.getByRole('list', { name: 'Upcoming workouts' });
+    assert.deepEqual(await upcoming.locator('li span').allTextContents().then(rows => rows.map(row => row.split(' · ')[0])),
+      slots.map(([week, day]) => 'W' + week + ' D' + day));
+    await diagnostic('four-day-preview-' + index);
+    assert.deepEqual(await read(), expected, 'no changes before confirmation');
+    await tap('Confirm realignment');
+    await page.getByText(/Schedule saved and verified/).waitFor();
+    const updated = await read();
+    const { schedule } = updated.profiles[index];
+    assert.deepEqual(schedule.days, days);
+    assert.deepEqual(slots.map(([week, day]) => slotDate(schedule, week, day)), dates);
+    Object.assign(expected.profiles[index], { currentWeek: slots[0][0], currentDay: 4, schedule });
+    assert.deepEqual(updated, expected, 'only the selected lifter’s position and schedule can change');
+    await page.reload();
+    await page.getByText('Week ' + slots[0][0] + ' of 12 · Day 4 of 4', { exact: true }).waitFor();
+    const visible = await visibleWeek('four-days-' + index);
+    assert.deepEqual(visible, slots.map(([w, d], i) => [dates[i], 'W' + w + 'D' + d]));
+  }
+
+  // Undo each independently. The other schedule and all original weights, notes and sets must survive.
+  for (const index of [1, 0]) {
+    if (index === 0) await changeOwner(a.name);
+    await preview(true);
+    await tap('Confirm undo');
+    await page.getByText('Previous schedule restored.').waitFor();
+    expected.profiles[index] = original.profiles[index];
+    assert.deepEqual(await read(), expected);
+  }
+  console.log('PASS default offline realignment fills Mon/Tue/Thu/Fri for both profiles across New Year, with exact history, weights and independent undo');
+}
+
 try {
   await waitForPreview();
   context = await launch();
   page = context.pages()[0];
-  await page.addInitScript(data => {
-    if (localStorage.getItem('seeded')) return;
-    localStorage.setItem('seeded', 'yes');
-    localStorage.setItem('jnt2_locked_profile', 'fixture-a');
-    const req = indexedDB.open('JackedAndTan2_LocalDB', 3);
-    req.onupgradeneeded = () => {
-      for (const [name, records] of Object.entries(data)) {
-        const keyPath = name === 'profiles' ? 'id' : name === 'activeSessions' ? 'profileId' : name === 'runs' ? 'runId' : 'sessionId';
-        const store = req.result.createObjectStore(name, { keyPath });
-        for (const item of records) store.put(item);
-      }
-    };
-    req.onsuccess = () => req.result.close();
-  }, fixture);
+  await seed(fixture);
   await page.goto(origin);
   await tap('Settings');
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -108,7 +199,7 @@ try {
   await tap('Cancel');
   assert.deepEqual(await read(), before);
   console.log('PASS selected-date preview, v3 upgrade and cancellation');
-  await preview();
+  await preview(false, 'today');
   await page.getByText('Proposed date · 2026-11-29').waitFor();
   await diagnostic('preview');
   for (const [width, height] of [[320, 640], [844, 390], [1366, 900], [683, 450]]) {
@@ -162,7 +253,7 @@ try {
   await page.getByText(/calendar changed/).waitFor();
   assert.deepEqual(await read(), before);
   await tap('Cancel');
-  await preview();
+  await preview(false, 'today');
   console.log('PASS stale owner, midnight, concurrent draft and tampered preview refusal');
   // Inject a different load into the actual write. The readback check must abort the transaction.
   await page.evaluate(() => {
@@ -203,8 +294,8 @@ try {
   const changed = after.profiles[0];
   assert.equal(changed.currentWeek, 1);
   assert.equal(changed.currentDay, 2);
-  assert.equal(changed.schedule.moves.W1D2, '2026-11-29');
-  assert.equal(changed.schedule.moves.W2D2, '2026-12-09');
+  assert.deepEqual([[1, 2], [1, 3], [1, 4], [2, 1], [2, 2]].map(([week, day]) => slotDate(changed.schedule, week, day)),
+    ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-03', '2026-12-04']);
   const expected = structuredClone(before);
   Object.assign(expected.profiles[0], { currentWeek: 1, currentDay: 2, schedule: changed.schedule });
   assert.deepEqual(after, expected);
@@ -262,6 +353,8 @@ try {
   assert.equal(await button('Realign Training Schedule').isDisabled(), true);
   assert.deepEqual((await read()).activeSessions, restored.activeSessions);
   console.log('PASS backup restore, partner isolation and active draft guard');
+  await context.close();
+  await checkFourTrainingDays();
 } catch (error) {
   if (page && !page.isClosed()) {
     console.warn(await page.getByRole('alert').allTextContents());

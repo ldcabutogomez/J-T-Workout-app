@@ -286,11 +286,82 @@ export function weeksBehind(schedule: ProfileSchedule, history: WorkoutSession[]
   return Math.max(0, Math.round(gap));
 }
 
-/** Re-dates the plan so the first unfinished workout's week is this calendar week. Finished workouts keep their dates. */
-export function catchUp(schedule: ProfileSchedule, history: WorkoutSession[], today: DateKey): ProfileSchedule {
-  const next = firstUndone(doneSlots(history));
-  if (!next) return schedule;
-  return planFromToday(next.week, history, today, normalizeDays(schedule.days));
+function weekDay(date: string) {
+  return (fromDateKey(date).getDay() + 6) % 7;
+}
+
+/**
+ * Fill training weekdays in order, even when the next program day is midweek.
+ * A chosen start pins only the first workout. History is for the active cycle,
+ * with other cycles supplied separately to avoid booking an occupied date.
+ */
+export function catchUp(
+  schedule: ProfileSchedule, history: WorkoutSession[], today: DateKey,
+  date: DateKey | null = null, allHistory = history,
+): ProfileSchedule {
+  const done = doneSlots(history);
+  const pending = ALL_SLOTS.filter(s => !done.has(slotKey(s.week, s.day)));
+  if (!pending.length) return schedule;
+  if (!isValidSchedule(schedule)) throw new Error('Reopen the app to load a valid training calendar.');
+  // A duplicated slot can have more than one recorded date. Avoid them all, including earlier cycles.
+  const occupied = new Set(allHistory.filter(s => !s.isDemo
+    && s.workoutKind !== 'custom' && (s.status === 'completed' || s.status === 'partial'))
+    .map(s => todayKey(s.completedTime ?? s.startTime)));
+  if (!isDateKey(today) || (date !== null && (!isDateKey(date) || date < today))) {
+    throw new Error('Choose today or a valid future date.');
+  }
+  if (date !== null && occupied.has(date)) throw new Error('A workout was already logged on that date. Choose another date.');
+  const targets = new Map<string, string>();
+  const weekCount = new Map<string, number>();
+  const count = (day: string) => weekCount.get(mondayOf(day)) ?? 0;
+  const reserve = (day: string) => weekCount.set(mondayOf(day), count(day) + 1);
+  for (const info of done.values()) if (info.status !== 'skipped') reserve(info.date);
+
+  let cursor = date ?? today;
+  for (const slot of pending) {
+    const key = slotKey(slot.week, slot.day);
+    if (slot !== pending[0] || date === null) {
+      // Continue straight through partially completed program weeks. For
+      // example, W5 D4 on Monday can be followed by W6 D3 on Tuesday.
+      while (true) {
+        if (!isDateKey(cursor)) throw new Error('Choose a date within the supported calendar range.');
+        if (schedule.days.includes(weekDay(cursor)) && !occupied.has(cursor) && count(cursor) < 4) break;
+        cursor = addDays(cursor, 1);
+      }
+
+      // A manually chosen start can keep a one-off move to an adjacent
+      // rest day, but never let an old override skip another training day.
+      const moved = schedule.moves[key];
+      if (date !== null && moved && moved > cursor && mondayOf(moved) === mondayOf(cursor)
+        && !occupied.has(moved) && !schedule.days.some(day => day > weekDay(cursor) && day <= weekDay(moved))) {
+        cursor = moved;
+      }
+    }
+    targets.set(key, cursor);
+    reserve(cursor);
+    cursor = addDays(cursor, 1);
+  }
+
+  // Prefer the anchor that represents the most new dates without overrides. Future weekday edits
+  // then keep working. A tie keeps the existing anchor and all historical exceptions stay intact.
+  const matches = new Map<string, number>([[schedule.anchor, 0]]);
+  for (const { week, day } of pending) {
+    const target = targets.get(slotKey(week, day))!;
+    if (weekDay(target) !== schedule.days[day - 1]) continue;
+    const candidate = addDays(mondayOf(target), -7 * (week - 1));
+    matches.set(candidate, (matches.get(candidate) ?? 0) + 1);
+  }
+  const anchor = [...matches].sort((a, b) => b[1] - a[1])[0][0];
+  const shifted = { ...schedule, anchor, moves: { ...schedule.moves } };
+  const defaults = { ...shifted, moves: {} };
+  for (const { week, day } of pending) {
+    const key = slotKey(week, day);
+    const target = targets.get(key)!;
+    if (target === slotDate(defaults, week, day)) delete shifted.moves[key];
+    else shifted.moves[key] = target;
+  }
+  if (!isValidSchedule(shifted)) throw new Error('Choose a date within the supported calendar range.');
+  return shifted;
 }
 
 /** Change which weekdays Day 1 to Day 4 use. Dragged workouts keep the dates they were dragged to. */

@@ -121,6 +121,7 @@ try {
   await page.keyboard.press('Escape');
   await checkWidth();
   await page.waitForLoadState('networkidle');
+  await page.waitForFunction(() => !document.body.innerText.includes('Syncing'));
   await page.reload();
   await go('Progress');
   await control('Hide accessory suggestions', 'switch').waitFor();
@@ -128,35 +129,145 @@ try {
 
   await go('Together');
   await page.getByText('Nice lift!', { exact: false }).waitFor();
+  const card = page.getByRole('button', { name: /^Training together/ });
+  const sheet = page.getByRole('dialog');
+  const openPlan = async state => {
+    await card.filter({ hasText: state }).tap();
+    await sheet.getByRole('heading', { name: 'Training together' }).waitFor();
+  };
+  const checkSheet = async () => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.ok(await sheet.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.left >= -1 && box.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1;
+    }), 'Training options fit a narrow phone');
+    await page.setViewportSize({ width: 390, height: 844 });
+  };
+  await openPlan('Taylor invited you');
+  await checkSheet();
+  assert.equal(await control('Accept time').count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('jnt2_partner_plan')), null);
   assert.ok(calls.length);
   assert.ok(calls.every(snapshot => !snapshot.pair && !snapshot.weekCodes && !snapshot.workout));
-  await control('Share plans and recaps', 'switch').tap();
+  await go('Share plans and recaps');
   await waitForPush(snapshot => snapshot?.pair?.goal === 16);
+  assert.equal(latest().pair.proposedAt, undefined);
+  // A full local store cannot silently mark the invitation as accepted.
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key !== 'jnt2_partner_plan') return write.call(this, key, value);
+      Storage.prototype.setItem = write;
+      throw new DOMException('Full', 'QuotaExceededError');
+    };
+  });
+  await go('Accept time');
+  await sheet.getByText(/Could not save on this phone/).waitFor();
+  assert.equal(latest().pair.proposedAt, undefined);
+  await go('Accept time');
+  await waitForPush(snapshot => snapshot?.pair?.proposedAt === meeting);
+  await card.filter({ hasText: 'Meeting together' }).waitFor();
   await go('Match Taylor · 4 days');
   await page.getByRole('heading', { name: 'Shared monthly goal' }).waitFor();
   await waitForPush(snapshot => snapshot?.pair?.goal === 4);
   assert.equal(await page.locator('.partner-badges [data-earned="true"]').count(), 3);
   await go('Last month');
   await page.getByRole('heading', { name: 'November recap' }).waitFor();
-  await page.getByText(/Plan a workout/).tap();
-  await page.getByRole('button', { name: /Accept Taylor/ }).tap();
-  await waitForPush(snapshot => snapshot?.pair?.proposedAt === meeting);
-  await page.getByText(/Meeting together/).waitFor();
+  await openPlan('Meeting together');
+  await go('Send a cheer');
   await go('Strong work');
   await go('Share cheer');
   await waitForPush(snapshot => snapshot?.pair?.encouragement?.text === 'Strong work, Taylor!');
-  assert.doesNotMatch(JSON.stringify(calls), /private setup|actualReps|setId|Back Squat|accessoryIdeas/);
+  assert.equal(latest().pair.proposedAt, meeting);
   await checkWidth();
   await page.waitForLoadState('networkidle');
+  await page.waitForFunction(() => !document.body.innerText.includes('Syncing'));
   await page.reload();
   await go('Together');
-  await page.getByText(/Plan a workout/).tap();
-  await page.getByText(/Your latest cheer/).waitFor();
+  await openPlan('Meeting together');
+  await go('Send a cheer');
+  await sheet.getByText(/Your latest cheer.*Strong work, Taylor!/).waitFor();
+  await go('Remove cheer');
+  await waitForPush(snapshot => snapshot?.pair?.proposedAt === meeting && !snapshot.pair.encouragement);
+
+  await openPlan('Meeting together');
+  await go('Cancel meetup');
+  await go('Keep workout');
+  await go('Suggest another time');
+  await checkSheet();
+  const input = sheet.getByLabel('Workout time');
+  await input.fill('2026-12-27T18:00');
+  await go('Propose new time');
+  await sheet.getByText(/Choose a valid future time/).waitFor();
+  assert.equal(latest().pair.proposedAt, meeting);
+  await go('Tomorrow 6 PM');
+  assert.equal(await input.inputValue(), '2026-12-29T18:00');
+  await go('Propose new time');
+  await waitForPush(snapshot => snapshot?.pair?.proposedAt === Date.parse('2026-12-29T23:00:00Z'));
+  await openPlan('Two times proposed');
+  await sheet.getByText(/^Taylor ·/).waitFor();
+  await sheet.getByText(/^You ·/).waitFor();
+  await go('Decline both times');
+  await waitForPush(snapshot => snapshot?.pair?.declinedAt === meeting && !snapshot.pair.proposedAt);
+  await openPlan('You declined');
+  await go('Accept original time');
+  await waitForPush(snapshot => snapshot?.pair?.proposedAt === meeting && !snapshot.pair.declinedAt);
+  await openPlan('Meeting together');
+  await go('Cancel meetup');
+  await control('Keep workout').waitFor();
+  assert.equal(latest().pair.proposedAt, meeting);
+  await go('Cancel meetup');
+  await waitForPush(snapshot => snapshot?.pair?.declinedAt === meeting && !snapshot.pair.proposedAt);
+
+  // The other phone withdraws its invitation. Start a new proposal and retract it.
+  await openPlan('You declined');
+  delete shared.pair.proposedAt;
+  await go('Sync now');
+  await control('Propose a workout').waitFor();
+  await go('Today 6 PM');
+  await go('Propose a workout');
+  await waitForPush(snapshot => snapshot?.pair?.proposedAt === Date.parse('2026-12-28T23:00:00Z'));
+  await openPlan('You proposed');
+  await go('Withdraw proposal');
+  await waitForPush(snapshot => !!snapshot?.pair && !snapshot.pair.proposedAt && !snapshot.pair.declinedAt);
+  assert.doesNotMatch(JSON.stringify(calls), /private setup|actualReps|setId|Back Squat|accessoryIdeas/);
   await control('Stop sharing plans and recaps', 'switch').tap();
   await waitForPush(snapshot => !!snapshot && !snapshot.pair);
   assert.equal(await page.evaluate(() => localStorage.getItem('jnt2_partner_plan')), null);
+  console.log('PASS paired calendars, goals, recaps, opt-in, meetup replies, counterproposals, cancellation, cheer, reload and privacy');
+
+  page.once('dialog', dialog => dialog.accept());
+  await go('Unlink');
+  await control('Create a code').waitFor();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async text => { window.copied = text; } },
+  }));
+  await openPlan('Propose a workout');
+  await checkSheet();
+  await input.fill('2026-12-30T17:15');
+  await go('Copy invitation');
+  await sheet.getByText(/Copied. Paste/).waitFor();
+  assert.match(await page.evaluate(() => window.copied), /Dec 30.*5:15.*America\/New_York/);
+  await go('Compare calendars');
+  await sheet.waitFor({ state: 'hidden' });
+  const wednesday = page.getByRole('button', { name: /Plan workout on Wednesday/ });
+  await wednesday.tap();
+  assert.equal(await input.inputValue(), '2026-12-30T18:00');
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('Denied'); }; });
+  await go('Copy invitation');
+  assert.match(await sheet.getByLabel('Message to copy').inputValue(), /Dec 30/);
+  await go('Back to training options');
+  await go('Link phones');
+  await sheet.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.activeElement.id === 'partner-link');
+  await card.press('Enter');
+  await sheet.waitFor();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.activeElement.closest('.together-invite'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('jnt2_partner_plan')), null);
   assert.deepEqual(errors, []);
-  console.log('PASS paired calendars, goals, badges, recaps, meetup, cheer, privacy and revocation using intercepted loopback RPC');
+  console.log('PASS unpaired invitations, clipboard fallback, calendar day shortcuts, phone linking and keyboard navigation');
 } finally {
   await browser?.close();
   await server?.close();

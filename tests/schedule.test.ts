@@ -151,14 +151,15 @@ test('falling behind: weeks behind, missed count, and catching up without moving
   assert.equal(weeksBehind(schedule, [], today), 3);
   assert.equal(missedCount(schedule, [], today) >= 4, true);
   const caught = catchUp(schedule, [], today);
-  assert.equal(caught.anchor, '2024-06-03');
-  assert.deepEqual([1, 2, 3, 4].map((d) => slotDate(caught, 1, d)), ['2024-06-05', '2024-06-08', '2024-06-06', '2024-06-07'], 'passed days move to the next free days');
+  assert.deepEqual([1, 2, 3, 4].map((d) => slotDate(caught, 1, d)), ['2024-06-06', '2024-06-07', '2024-06-10', '2024-06-11'], 'resume in order on the remaining training days');
+  assert.deepEqual([1, 2, 3, 4].map((d) => slotDate(caught, 2, d)), ['2024-06-13', '2024-06-14', '2024-06-17', '2024-06-18']);
   assert.equal(weeksBehind(caught, [], today), 0);
   assert.equal(missedCount(caught, [], today), 0);
 
   const history = [session(1, 1, '2024-05-14')];
   const second = catchUp({ ...schedule, moves: { W1D1: '2024-05-20', W1D3: '2024-05-23' } }, history, today);
-  assert.deepEqual(second.moves, { W1D2: '2024-06-05' }, 'stale moves are cleared and the next unfinished workout lands today');
+  assert.deepEqual([2, 3, 4].map(d => slotDate(second, 1, d)), ['2024-06-06', '2024-06-07', '2024-06-10'], 'replace stale moves on unfinished workouts');
+  assert.equal(second.moves.W1D1, '2024-05-20', 'leave recorded slots untouched');
   assert.equal(doneSlots(history).get('W1D1')!.date, '2024-05-14', 'finished workouts keep their dates');
   assert.equal(weeksBehind(raw('2024-05-13'), [], '2024-05-15'), 0);
 });

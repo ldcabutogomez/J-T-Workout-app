@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { accessoryIdeas, cleanTraining, possiblePlateau, strengthBlocks, trainingHistory, weeklyMuscles } from '../src/engine/training';
-import { cleanPartnerPlan, parseSharedPlan, partnerMilestones, sharedPlan } from '../src/engine/partnerPlan';
+import { cleanPartnerPlan, meetingState, parseSharedPlan, partnerMilestones, sharedPlan } from '../src/engine/partnerPlan';
 import { snapshotFromHistory, parseSnapshot } from '../src/engine/leaderboard';
 import { clearPairing, pushSnapshot, readPartnerPlan, savePairing, saveSyncProfile, storePartnerPlan } from '../src/sync/cloud';
 import { pullMembers, upsertMember } from '../src/sync/community';
@@ -96,6 +96,47 @@ test('calendar rollover, distinct monthly training days, matched goals, and join
   assert.equal(JSON.stringify(mine).includes('never sent'), false);
 });
 
+test('workout proposals allow alternatives and only matching future choices confirm a meetup', () => {
+  const offered = { proposedAt: day(24) };
+  const alternate = { proposedAt: day(25) };
+  assert.deepEqual(meetingState(undefined, undefined, now), { kind: 'idle' });
+  assert.deepEqual(meetingState({}, {}, now), { kind: 'idle' });
+  assert.deepEqual(meetingState(offered, undefined, now), { kind: 'offered', mine: day(24) });
+  assert.deepEqual(meetingState(undefined, offered, now), { kind: 'incoming', other: day(24) });
+  assert.deepEqual(meetingState(offered, alternate, now), { kind: 'alternatives', mine: day(24), other: day(25) });
+  assert.deepEqual(meetingState(alternate, alternate, now), { kind: 'confirmed', mine: day(25), other: day(25) });
+  assert.deepEqual(meetingState(offered, alternate, day(24)), { kind: 'incoming', other: day(25) });
+  assert.deepEqual(meetingState(alternate, alternate, day(25)), { kind: 'idle' });
+});
+
+test('declines and cancellations apply to the exact proposed time and expire with it', () => {
+  const offered = { proposedAt: day(24) };
+  const declined = { declinedAt: day(24) };
+  const alternate = { proposedAt: day(25) };
+  assert.deepEqual(meetingState(offered, declined, now), { kind: 'declinedByPartner', mine: day(24) });
+  assert.deepEqual(meetingState(declined, offered, now), { kind: 'declinedByMe', other: day(24) });
+  assert.deepEqual(meetingState(alternate, declined, now), { kind: 'offered', mine: day(25) });
+  assert.deepEqual(meetingState(declined, alternate, now), { kind: 'incoming', other: day(25) });
+  assert.deepEqual(meetingState(declined, {}, now), { kind: 'idle' });
+  assert.deepEqual(meetingState(declined, offered, day(24)), { kind: 'idle' });
+  assert.equal(sharedPlan(owner, [], day(24), declined).declinedAt, undefined);
+  assert.equal(sharedPlan(owner, [], day(24), offered).proposedAt, undefined);
+  assert.deepEqual(declined, { declinedAt: day(24) });
+});
+
+test('pair snapshots preserve a reply or an older proposal and ignore malformed or conflicting replies', () => {
+  const declined = { declinedAt: day(24), encouragement: { text: 'Next time!', at: now } };
+  const offered = { proposedAt: day(25) };
+  for (const pair of [declined, offered]) {
+    const snap = snapshotFromHistory(owner, [], now, 'phone', { pair });
+    assert.deepEqual(cleanPartnerPlan(parseSnapshot(JSON.parse(JSON.stringify(snap)))?.pair), pair);
+  }
+  assert.deepEqual(cleanPartnerPlan({ ...offered, declinedAt: day(24) }), offered);
+  for (const value of [null, 'tomorrow', -1, Infinity, NaN, day(24) + .5, 8.64e15]) {
+    assert.deepEqual(cleanPartnerPlan({ declinedAt: value }), {});
+  }
+});
+
 test('partner data requires opt-in, drops unsafe fields, and never exposes sets to the partner or plans to the community', async () => {
   const history = [row(1)];
   const optIn = { encouragement: { text: 'Great work!', at: now }, proposedAt: day(24) };
@@ -120,6 +161,10 @@ test('partner data requires opt-in, drops unsafe fields, and never exposes sets 
   };
   await upsertMember(config, session, 'A', undefined, snap, fake);
   assert.doesNotMatch(body, /Great work|proposedAt|pair/);
+  await upsertMember(config, session, 'A', undefined, snapshotFromHistory(silent, history, now, 'phone', {
+    pair: { declinedAt: day(24) },
+  }), fake);
+  assert.doesNotMatch(body, /declinedAt|pair/);
   const members = await pullMembers(config, session, fake);
   assert.equal(members.length, 1);
   assert.equal(members[0].pair, undefined);
@@ -148,17 +193,26 @@ test('consent and plans are scoped to one linked phone and owner. Unlink, quota 
   assert.equal(readPartnerPlan(code, 'other'), undefined);
   assert.equal(readPartnerPlan('OTHER12345', owner.id), undefined);
   const snapshot = snapshotFromHistory(owner, [row(1)], now, 'phone', { pair: optIn });
-  const push = async () => {
+  const push = async (value = snapshot) => {
     let body = '';
-    await pushSnapshot({ url: 'https://example.invalid', anonKey: 'test' }, code, snapshot, async (_url, options) => {
+    await pushSnapshot({ url: 'https://example.invalid', anonKey: 'test' }, code, value, async (_url, options) => {
       body = String(options?.body ?? '');
       return new Response(null, { status: 204 });
     });
     return JSON.parse(body).p_snapshot;
   };
   assert.equal((await push()).pair.proposedAt, day(24));
+  const reply = { declinedAt: day(25) };
+  assert.ok(storePartnerPlan(code, owner.id, reply));
+  assert.deepEqual(readPartnerPlan(code, owner.id), reply);
+  assert.equal(readPartnerPlan(code, 'other'), undefined);
+  const replySnapshot = snapshotFromHistory(owner, [row(1)], now, 'phone', { pair: readPartnerPlan(code, owner.id) });
+  const sent = await push(replySnapshot);
+  assert.equal(sent.pair.declinedAt, day(25));
+  assert.equal(sent.pair.proposedAt, undefined);
   saveSyncProfile('other');
   assert.equal((await push()).pair, undefined);
+  assert.equal((await push(replySnapshot)).pair, undefined);
   savePairing(code, owner.id);
   assert.equal(readPartnerPlan(code, owner.id), undefined);
   assert.ok(storePartnerPlan(code, owner.id, optIn));

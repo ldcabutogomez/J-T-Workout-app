@@ -1,8 +1,7 @@
 import type { ProfileSchedule, UserProfile, WorkoutSession } from '../types';
 import { historyForCycle, profileCycleId } from './cycles';
 import {
-  ALL_SLOTS, addDays, doneSlots, firstUndone, fromDateKey, isDateKey, isValidSchedule,
-  mondayOf, slotDate, slotKey, todayKey, type Slot,
+  ALL_SLOTS, catchUp, doneSlots, firstUndone, isValidSchedule, slotDate, slotKey, todayKey, type Slot,
 } from './schedule';
 
 export type Position = Pick<UserProfile, 'currentWeek' | 'currentDay' | 'cycleCompleted'> & { schedule: ProfileSchedule };
@@ -33,21 +32,18 @@ export function applyPosition(profile: UserProfile, position: Position): UserPro
   return changed;
 }
 
-function weekDay(date: string) {
-  return (fromDateKey(date).getDay() + 6) % 7;
-}
-
 /**
- * Project only unfinished slots. Keep explicit future exceptions where compatible with program order.
- * Use each day’s preferred weekday when ordered. For an out-of-order weekday configuration, take the
- * next preferred training date to avoid inadvertently stretching four sessions over several weeks.
+ * A null start fills the next available training weekdays, irrespective of the
+ * program day number. An explicit start pins the first workout to that date.
+ * Only the unfinished part of this cycle is ever re-dated.
  */
 export function planRealignment(
-  profile: UserProfile, history: WorkoutSession[], date: string, today = todayKey(), undo?: Position,
+  profile: UserProfile, history: WorkoutSession[], date: string | null = null, today = todayKey(), undo?: Position,
 ): Realignment {
   const current = positionOf(profile);
   const { schedule } = current;
-  const mine = historyForCycle(history.filter(item => item.profileId === profile.id), profileCycleId(profile));
+  const all = history.filter(item => item.profileId === profile.id);
+  const mine = historyForCycle(all, profileCycleId(profile));
   const done = doneSlots(mine);
   const next = firstUndone(done);
   if (!next) throw new Error('All 48 workouts in this cycle are accounted for. No dates need to move.');
@@ -55,54 +51,10 @@ export function planRealignment(
   const recorded = { completed: 0, partial: 0, skipped: 0 };
   for (const info of done.values()) recorded[info.status]++;
 
-  // A duplicated slot can have more than one recorded date. Avoid them all, including earlier cycles.
-  const occupied = new Set(history.filter(s => s.profileId === profile.id && !s.isDemo
-    && s.workoutKind !== 'custom' && (s.status === 'completed' || s.status === 'partial'))
-    .map(s => todayKey(s.completedTime ?? s.startTime)));
   const position: Position = undo ?? { ...current, currentWeek: next.week, currentDay: next.day };
   if (!undo) {
-    if (!isDateKey(date) || date < today) throw new Error('Choose today or a valid future date.');
-    if (occupied.has(date)) throw new Error('A workout was already logged on that date. Choose another date.');
     if (position.cycleCompleted) position.cycleCompleted = false;
-    const ordered = schedule.days.every((day, i) => !i || day > schedule.days[i - 1]);
-    const targets = new Map<string, string>();
-    let last = date;
-    for (const slot of pending) {
-      const key = slotKey(slot.week, slot.day);
-      const exception = schedule.moves[key];
-      if (slot !== next) {
-        if (exception && exception > last && !occupied.has(exception)) {
-          last = exception;
-        } else {
-          do {
-            last = addDays(last, 1);
-            if (!isDateKey(last)) throw new Error('Choose a date within the supported calendar range.');
-          } while (occupied.has(last) || (ordered ? weekDay(last) !== schedule.days[slot.day - 1] : !schedule.days.includes(weekDay(last))));
-        }
-      }
-      targets.set(key, last);
-    }
-
-    // Prefer the anchor that represents the most new dates without overrides. Future weekday edits
-    // then keep working. A tie keeps the existing anchor and all historical exceptions stay intact.
-    const matches = new Map<string, number>([[schedule.anchor, 0]]);
-    for (const { week, day } of pending) {
-      const target = targets.get(slotKey(week, day))!;
-      if (weekDay(target) !== schedule.days[day - 1]) continue;
-      const candidate = addDays(mondayOf(target), -7 * (week - 1));
-      matches.set(candidate, (matches.get(candidate) ?? 0) + 1);
-    }
-    const anchor = [...matches].sort((a, b) => b[1] - a[1])[0][0];
-    const shifted = { ...schedule, anchor, moves: { ...schedule.moves } };
-    const defaults = { ...shifted, moves: {} };
-    for (const { week, day } of pending) {
-      const key = slotKey(week, day);
-      const target = targets.get(key)!;
-      if (target === slotDate(defaults, week, day)) delete shifted.moves[key];
-      else shifted.moves[key] = target;
-    }
-    if (!isValidSchedule(shifted)) throw new Error('Choose a date within the supported calendar range.');
-    position.schedule = shifted;
+    position.schedule = catchUp(schedule, mine, today, date, all);
   }
 
   const changes = pending.map(slot => ({

@@ -73,7 +73,7 @@ export function TrainingCalendar({ schedule, profile, history, runs, today, onMo
     <div className="training-calendar">
       {behind > 0 && (
         <div className="alert-warn text-sm">
-          <p><strong>You're {behind === 1 ? 'a week' : `${behind} weeks`} behind.</strong> Your unfinished workouts are dated in the past.</p>
+          <p><strong>You're {behind === 1 ? 'a week' : `${behind} weeks`} behind.</strong> Resume on your next available training day. This replaces one-time moves for unfinished workouts.</p>
           <button type="button" onClick={() => { onCatchUp(); setMonth(monthStartOf(today)); setSelectedDate(today); }} className="mt-2 min-h-11 rounded-xl bg-accent px-3 text-xs font-black text-on-accent">Move plan to this week</button>
         </div>
       )}

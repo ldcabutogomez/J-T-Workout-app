@@ -1,18 +1,20 @@
-import { useMemo, useState } from 'react';
-import { Award, CalendarDays, Heart } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Award, CalendarPlus, Heart } from 'lucide-react';
 import type { UserProfile, WorkoutSession } from '../types';
 import type { PartnerSnapshot } from '../engine/leaderboard';
 import { addDays, defaultSchedule, fromDateKey, mondayOf, monthStartOf, todayKey, weekCodes, WEEKDAY_LABELS } from '../engine/schedule';
 import { historyForCycle, profileCycleId } from '../engine/cycles';
 import { normalizeWeight } from '../engine/jnt2Engine';
-import { partnerMilestones, sharedPlan, type MonthRecap, type PartnerPlan, type SharedPlan } from '../engine/partnerPlan';
+import { TrainingTogether } from './TrainingTogether';
+import type { PairingUi } from './TogetherTab';
+import { meetingState, partnerMilestones, sharedPlan, type MonthRecap, type PartnerPlan, type SharedPlan } from '../engine/partnerPlan';
 import { readPartnerPlan, storePartnerPlan } from '../sync/cloud';
 
 interface CalendarProps {
   profile: UserProfile;
   history: WorkoutSession[];
   partner?: PartnerSnapshot;
-  code: string | null;
+  pairing: PairingUi;
   onSync?: () => Promise<void>;
   onUpdateProfile?: (next: UserProfile) => Promise<boolean>;
 }
@@ -45,12 +47,27 @@ function Recap({ entry, name, unit }: { entry?: MonthRecap; name: string; unit: 
   );
 }
 
-export function PartnerCalendar({ profile, history, partner, code, onUpdateProfile, onSync }: CalendarProps) {
+export function PartnerCalendar({ profile, history, partner, pairing, onUpdateProfile, onSync }: CalendarProps) {
+  const { code } = pairing;
   const [plan, setPlan] = useState(() => code ? readPartnerPlan(code, profile.id) : undefined);
   const [feedback, setFeedback] = useState('');
+  const [calendarFeedback, setCalendarFeedback] = useState('');
   const [saving, setSaving] = useState(false);
-  const [at, setAt] = useState('');
-  const [message, setMessage] = useState('');
+  // An empty string opens the main menu. A calendar day opens its time picker.
+  const [day, setDay] = useState<string>();
+  const [, refreshTime] = useState(0);
+  useEffect(() => {
+    const refresh = () => refreshTime(n => n + 1);
+    const timer = window.setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, []);
+  useEffect(() => {
+    if (!code) return;
+    const reload = () => setPlan(readPartnerPlan(code, profile.id));
+    window.addEventListener('storage', reload);
+    return () => window.removeEventListener('storage', reload);
+  }, [code, profile.id]);
   const [previous, setPrevious] = useState(false);
   const now = Date.now();
   const today = todayKey(now);
@@ -66,128 +83,114 @@ export function PartnerCalendar({ profile, history, partner, code, onUpdateProfi
   const milestones = partnerMilestones(mine, plan ? other : undefined);
   const recap = previous ? mine.previous : mine.current;
   const theirs = [other?.current, other?.previous].find(entry => entry?.month === recap.month);
-  const proposal = other?.proposedAt && other.proposedAt > now ? other.proposedAt : undefined;
-  const scheduled = proposal && mine.proposedAt === proposal;
-  function savePlan(next?: PartnerPlan) {
-    if (!code || !storePartnerPlan(code, profile.id, next)) {
-      setFeedback('Could not save the sharing choice on this phone. Check storage and pairing.');
-      return;
+  const meeting = meetingState(plan, other, now);
+  function openOptions(date = '') {
+    setFeedback('');
+    setCalendarFeedback('');
+    setDay(date);
+    if (code) void onSync?.();
+  }
+  function savePlan(next?: PartnerPlan, message?: string) {
+    const report = day === undefined ? setCalendarFeedback : setFeedback;
+    if (day === undefined) setFeedback('');
+    const stored = code ? readPartnerPlan(code, profile.id) : undefined;
+    if (JSON.stringify(stored) !== JSON.stringify(plan)) {
+      setPlan(stored);
+      report('Plans changed in another tab. Review them and try again.');
+      return false;
     }
-    setPlan(next);
-    setFeedback(next ? 'Saved on this phone. Your partner sees the change after sync.' : 'Sharing off. The next sync replaces the previously shared recap.');
+    if (!code || !storePartnerPlan(code, profile.id, next)) {
+      report('Could not save on this phone. Check storage and pairing, then try again.');
+      return false;
+    }
+    setPlan(readPartnerPlan(code, profile.id));
+    report((message ?? (next ? 'Sharing enabled.' : 'Sharing off.')) + ' Changes appear on the other phone after sync.');
     void onSync?.();
+    return true;
   }
   async function saveGoal(monthlyGoal: number) {
     if (!onUpdateProfile || saving) return;
     setSaving(true);
     try {
       const ok = await onUpdateProfile({ ...profile, training: { ...profile.training, monthlyGoal } });
-      setFeedback(ok ? 'Monthly goal saved on this phone.' : 'Could not save the goal. Try again.');
+      setCalendarFeedback(ok ? 'Monthly goal saved on this phone.' : 'Could not save the goal. Try again.');
     } finally { setSaving(false); }
   }
 
-  return <section className="card training-review partner-calendar">
-    <div className="flex items-center justify-between gap-3">
-      <div><p className="eyebrow">Partner calendar</p><h2>Training together</h2></div>
-      <CalendarDays aria-hidden className="text-accent-ink" />
-    </div>
-    <table aria-label="Weekly training calendars">
-      <thead><tr><th>Day</th><th>You</th><th>{otherName}</th></tr></thead>
-      <tbody>{WEEKDAY_LABELS.map((name, index) => {
-        const date = addDays(monday, index);
-        return <tr key={date} data-today={date === today}>
-          <th scope="row">{name} {Number(date.slice(-2))}</th>
-          {calendarDay(date, codes[index], mine)}
-          {calendarDay(date, otherCodes?.[index], other)}
-        </tr>;
-      })}</tbody>
-    </table>
-    <p>Monday–Sunday · D marks a program day. A dash means no shared schedule. {partner && <>Last sync from {otherName} · {shortDate(partner.updatedAt)}</>}</p>
-    {code ? <>
-      <button type="button" className="btn-secondary w-full" role="switch" aria-checked={!!plan}
-        onClick={() => savePlan(plan ? undefined : {})}>{plan ? 'Stop sharing plans and recaps' : 'Share plans and recaps'}</button>
-      <p>With sharing on, your paired phone receives your goal, completed training dates and totals for this month and last, one proposed time and your latest cheer. Weekly schedule sharing follows the live status setting.</p>
-    </> : <p>Link a partner to coordinate workouts, compare goals and earn badges together.</p>}
+  return <>
+    <TrainingTogether name={otherName} plan={plan} meeting={meeting} pairing={pairing} feedback={feedback}
+      save={savePlan} onSync={onSync} day={day} open={openOptions} close={() => setDay(undefined)} />
+    <section className="card training-review partner-calendar">
+      <div>
+        <h2 id="partner-week" tabIndex={-1}>Weekly calendars</h2>
+        <p>Tap a day to propose a workout.</p>
+      </div>
+      <table aria-label="Weekly training calendars">
+        <thead><tr><th>Day</th><th>You</th><th>{otherName}</th></tr></thead>
+        <tbody>{WEEKDAY_LABELS.map((name, index) => {
+          const date = addDays(monday, index);
+          return <tr key={date} data-today={date === today} onClick={date < today ? undefined : () => openOptions(date)}>
+            <th scope="row">{date < today ? name + ' ' + Number(date.slice(-2)) :
+              <button type="button" className="partner-day" aria-haspopup="dialog"
+                aria-label={'Plan workout on ' + fromDateKey(date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}>
+                {name} {Number(date.slice(-2))}<CalendarPlus aria-hidden size={14} />
+              </button>}
+            </th>
+            {calendarDay(date, codes[index], mine)}
+            {calendarDay(date, otherCodes?.[index], other)}
+          </tr>;
+        })}</tbody>
+      </table>
+      <p>Monday–Sunday · D marks a program day. A dash means no shared schedule. {partner && <>Last sync from {otherName} · {shortDate(partner.updatedAt)}</>}</p>
+      {code ? <>
+        <button type="button" className="btn-secondary w-full" role="switch" aria-checked={!!plan}
+          onClick={() => savePlan(plan ? undefined : {})}>{plan ? 'Stop sharing plans and recaps' : 'Share plans and recaps'}</button>
+        <p>With sharing on, your paired phone receives your goal, completed training dates and totals for this month and last, one proposed time and your latest cheer. Weekly schedule sharing follows the live status setting.</p>
+      </> : <p>Link a partner to coordinate workouts, compare goals and earn badges together.</p>}
 
-    <div className="partner-section">
-      <h3>{goalMatched ? 'Shared monthly goal' : 'Monthly consistency'}</h3>
-      <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        Monthly training days
-        <select className="field" aria-label="Monthly training days" disabled={saving || !onUpdateProfile} value={mine.goal}
-          onChange={event => void saveGoal(Number(event.target.value))}>
-          {Array.from({ length: 28 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
-        </select>
-      </label>
-      {[{ name: 'You', stats: mine }, ...(sameMonth && other ? [{ name: otherName, stats: other }] : [])].map(({ name, stats }, index) => (
-        <div className="partner-target" key={index}>
-          <span>{name}</span>
-          <progress aria-label={name + ' monthly training goal'} value={Math.min(stats.goal, stats.current.days.length)} max={stats.goal} />
-          <strong>{stats.current.days.length} / {stats.goal}</strong>
-        </div>
-      ))}
-      <p>Each date with a completed workout counts once. Choose the same target to set a shared goal.</p>
-      {plan && other && sameMonth && !goalMatched && <button type="button" className="btn-secondary" disabled={saving}
-        onClick={() => void saveGoal(other.goal)}>Match {otherName} · {other.goal} days</button>}
-      {milestones.length > 0 && <ul className="partner-badges" aria-label="Joint badges for this month">{milestones.map(badge =>
-        <li key={badge.label} data-earned={badge.earned}>
-          <Award aria-hidden size={21} />
-          <strong>{badge.label}</strong>
-          <span>{badge.earned ? 'Earned' : badge.description}</span>
-        </li>)}</ul>}
-    </div>
-
-    {code && plan && <details className="partner-section">
-      <summary>Plan a workout &amp; cheer {otherName}</summary>
-      <div className="plan-inputs">
-        <p>Times use your local clock. Matching proposals confirm a meetup and leave both programs in place.</p>
-        {mine.proposedAt && <div>
-          <strong>{scheduled ? 'Meeting together' : 'Your proposal'} · {shortDate(mine.proposedAt)}</strong>
-          <button type="button" className="block" onClick={() => savePlan({ ...plan, proposedAt: undefined })}>Withdraw my time</button>
-        </div>}
-        {proposal && !scheduled && <button type="button" className="btn-primary" onClick={() => savePlan({ ...plan, proposedAt: proposal })}>
-          Accept {otherName}’s time · {shortDate(proposal)}
-        </button>}
-        <form onSubmit={event => {
-          event.preventDefault();
-          const time = new Date(at).getTime();
-          if (!Number.isFinite(time) || time <= Date.now()) { setFeedback('Choose a future time.'); return; }
-          savePlan({ ...plan, proposedAt: time });
-        }}>
-          <label>Workout time<input className="field" type="datetime-local" required value={at} onChange={event => setAt(event.target.value)} /></label>
-          <button type="submit" className="btn-secondary w-full">Propose time</button>
-        </form>
-        <form onSubmit={event => {
-          event.preventDefault();
-          savePlan({ ...plan, encouragement: { text: message.trim(), at: Date.now() } });
-        }}>
-          <label>Personal cheer<input type="text" className="field" maxLength={80} required value={message}
-            placeholder={'Strong work, ' + otherName + '!'} onChange={event => setMessage(event.target.value)} /></label>
-          <div className="cheer-choices">
-            {['Strong work', 'Proud of you', 'Let’s lift'].map(text => <button type="button" key={text}
-              onClick={() => setMessage((text + ', ' + otherName + '!').slice(0, 80))}>{text}</button>)}
+      <div className="partner-section">
+        <h3 id="partner-goal" tabIndex={-1}>{goalMatched ? 'Shared monthly goal' : 'Monthly consistency'}</h3>
+        <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          Monthly training days
+          <select className="field" aria-label="Monthly training days" disabled={saving || !onUpdateProfile} value={mine.goal}
+            onChange={event => void saveGoal(Number(event.target.value))}>
+            {Array.from({ length: 28 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+          </select>
+        </label>
+        {[{ name: 'You', stats: mine }, ...(sameMonth && other ? [{ name: otherName, stats: other }] : [])].map(({ name, stats }, index) => (
+          <div className="partner-target" key={index}>
+            <span>{name}</span>
+            <progress aria-label={name + ' monthly training goal'} value={Math.min(stats.goal, stats.current.days.length)} max={stats.goal} />
+            <strong>{stats.current.days.length} / {stats.goal}</strong>
           </div>
-          <button type="submit" className="btn-secondary w-full" disabled={!message.trim() || /[<>]/.test(message)}>Share cheer</button>
-        </form>
-        {plan.encouragement && <p>Your latest cheer · {plan.encouragement.text}
-          <button type="button" className="block" onClick={() => savePlan({ ...plan, encouragement: undefined })}>Remove cheer</button>
-        </p>}
+        ))}
+        <p>Each date with a completed workout counts once. Choose the same target to set a shared goal.</p>
+        {plan && other && sameMonth && !goalMatched && <button type="button" className="btn-secondary" disabled={saving}
+          onClick={() => void saveGoal(other.goal)}>Match {otherName} · {other.goal} days</button>}
+        {milestones.length > 0 && <ul className="partner-badges" aria-label="Joint badges for this month">{milestones.map(badge =>
+          <li key={badge.label} data-earned={badge.earned}>
+            <Award aria-hidden size={21} />
+            <strong>{badge.label}</strong>
+            <span>{badge.earned ? 'Earned' : badge.description}</span>
+          </li>)}</ul>}
       </div>
-    </details>}
-    {feedback && <p role="status">{feedback}</p>}
-    {other?.encouragement && <div className="partner-cheer">
-      <Heart aria-hidden size={18} />
-      <span><strong>{otherName}</strong> · {shortDate(other.encouragement.at)}<br />{other.encouragement.text}</span>
-    </div>}
-    <div className="partner-section">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h3>{fromDateKey(recap.month).toLocaleDateString(undefined, { month: 'long' })} recap</h3>
-        <button type="button" onClick={() => setPrevious(!previous)}>{previous ? 'This month' : 'Last month'}</button>
+
+      {calendarFeedback && <p role="status">{calendarFeedback}</p>}
+      {other?.encouragement && <div className="partner-cheer">
+        <Heart aria-hidden size={18} />
+        <span><strong>{otherName}</strong> · {shortDate(other.encouragement.at)}<br />{other.encouragement.text}</span>
+      </div>}
+      <div className="partner-section">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h3>{fromDateKey(recap.month).toLocaleDateString(undefined, { month: 'long' })} recap</h3>
+          <button type="button" onClick={() => setPrevious(!previous)}>{previous ? 'This month' : 'Last month'}</button>
+        </div>
+        <div className="month-recap">
+          <Recap entry={recap} name={profile.name} unit={profile.unit} />
+          <Recap entry={theirs} name={otherName} unit={profile.unit} />
+        </div>
+        <p>Totals include completed workouts. Matching dates include solo sessions on the same day.</p>
       </div>
-      <div className="month-recap">
-        <Recap entry={recap} name={profile.name} unit={profile.unit} />
-        <Recap entry={theirs} name={otherName} unit={profile.unit} />
-      </div>
-      <p>Totals include completed workouts. Matching dates include solo sessions on the same day.</p>
-    </div>
-  </section>;
+    </section>
+  </>;
 }

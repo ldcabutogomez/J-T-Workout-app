@@ -148,7 +148,8 @@ export function readPartnerPlan(code: string, profileId: string): PartnerPlan | 
 export function storePartnerPlan(code: string, profileId: string, plan: PartnerPlan | undefined): boolean {
   if (!code || !profileId || read(KEYS.me) !== profileId || read(KEYS.code) !== code) return false;
   const clean = cleanPartnerPlan(plan);
-  if (plan && (!clean || (plan.encouragement && !clean.encouragement) || (plan.proposedAt && !clean.proposedAt))) return false;
+  if (plan && (!clean || (plan.encouragement && !clean.encouragement)
+    || plan.proposedAt !== clean.proposedAt || plan.declinedAt !== clean.declinedAt)) return false;
   const encoded = clean ? JSON.stringify({ granted: true, code, profileId, plan: clean }) : null;
   try {
     if (encoded === null) localStorage.removeItem(KEYS.plan);

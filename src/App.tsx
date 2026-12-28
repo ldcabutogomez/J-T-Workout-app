@@ -1138,9 +1138,16 @@ export default function App() {
   };
 
   const handleCatchUp = async () => {
-    if (!profile || !schedule) return;
-    if (!await updateProfile({ ...profile, schedule: catchUp(schedule, cycleHistory, today) })) return;
-    showToast('Plan moved to this week.');
+    if (!profile || !schedule || !historyReady) return;
+    try {
+      const updated = catchUp(schedule, cycleHistory, today, null, history);
+      if (!await updateProfile({ ...profile, schedule: updated })) return;
+      const next = nextWorkout(updated, cycleHistory, today);
+      showToast(next && mondayOf(next.date) !== mondayOf(today)
+        ? 'Plan resumes on ' + next.date + '.' : 'Plan moved to this week.');
+    } catch (error) {
+      showBanner((error as Error).message, true);
+    }
   };
 
   const handleSaveRun = async (input: ManualRunInput, post?: { share: boolean; wrap: string }) => {

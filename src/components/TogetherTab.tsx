@@ -110,7 +110,7 @@ function PairingPanel({ pairing }: { pairing: PairingUi }) {
   }
 
   return (
-    <section className="card p-4 space-y-3">
+    <section className="card p-4 space-y-3" id="partner-link" tabIndex={-1}>
       <div>
         <h2>Link your partner's phone</h2>
         <p className="text-xs text-muted mt-1">Your partner sees weekly sessions, streak, volume and PRs. You can turn off photo and live status sharing in Settings. Set logs stay on this phone.</p>
@@ -265,7 +265,7 @@ export function TogetherTab({ board, youId, pairing, profiles, youLevel = 1, onT
 
           {owner && history && <PartnerCalendar key={JSON.stringify([owner.id, pairing.code])}
             profile={owner} history={history} partner={pairing.code ? partnerSnapshots?.[0] : undefined}
-            code={pairing.code} onSync={onSync} onUpdateProfile={onUpdateProfile} />}
+            pairing={pairing} onSync={onSync} onUpdateProfile={onUpdateProfile} />}
           <section className="card leaderboard">
             <h2 className="font-black text-ink mb-3">Leaderboard</h2>
             <div className="overflow-x-auto">

@@ -7,6 +7,8 @@ import { validCompleted } from './sessionValidity';
 /** Local to this pairing. Presence means the lifter explicitly enabled calendar and recap sharing. */
 export interface PartnerPlan {
   proposedAt?: number;
+  /** The proposed workout time being declined, so a new time starts a fresh invitation. */
+  declinedAt?: number;
   encouragement?: { text: string; at: number };
 }
 
@@ -30,14 +32,42 @@ function timestamp(value: unknown): value is number {
 
 export function cleanPartnerPlan(input: unknown): PartnerPlan | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
-  const { proposedAt, encouragement } = input as PartnerPlan;
+  const { proposedAt, declinedAt, encouragement } = input as PartnerPlan;
   const result: PartnerPlan = {};
   if (timestamp(proposedAt)) result.proposedAt = proposedAt;
+  else if (timestamp(declinedAt)) result.declinedAt = declinedAt;
   if (encouragement && timestamp(encouragement.at) && typeof encouragement.text === 'string') {
     const text = encouragement.text.trim();
     if (text.length && text.length <= 80 && !/[\x00-\x1f<>]/.test(text)) result.encouragement = { text, at: encouragement.at };
   }
   return result;
+}
+
+function currentPlan(plan: PartnerPlan | undefined, now: number): PartnerPlan {
+  const current = cleanPartnerPlan(plan) ?? {};
+  if (current.proposedAt && current.proposedAt <= now) delete current.proposedAt;
+  if (current.declinedAt && current.declinedAt <= now) delete current.declinedAt;
+  return current;
+}
+
+export type MeetingState =
+  | { kind: 'idle'; mine?: never; other?: never }
+  | { kind: 'offered' | 'declinedByPartner'; mine: number; other?: never }
+  | { kind: 'incoming' | 'declinedByMe'; mine?: never; other: number }
+  | { kind: 'confirmed' | 'alternatives'; mine: number; other: number };
+
+/** Each lifter owns one response. Only two matching future times confirm a workout. */
+export function meetingState(mine: PartnerPlan | undefined, other: PartnerPlan | undefined, now: number): MeetingState {
+  const local = currentPlan(mine, now);
+  const remote = currentPlan(other, now);
+  const myTime = local.proposedAt;
+  const theirTime = remote.proposedAt;
+  if (myTime && theirTime) {
+    return { kind: myTime === theirTime ? 'confirmed' : 'alternatives', mine: myTime, other: theirTime };
+  }
+  if (myTime) return { kind: remote.declinedAt === myTime ? 'declinedByPartner' : 'offered', mine: myTime };
+  if (theirTime) return { kind: local.declinedAt === theirTime ? 'declinedByMe' : 'incoming', other: theirTime };
+  return { kind: 'idle' };
 }
 
 function cleanMonth(input: unknown): MonthRecap | undefined {
@@ -83,8 +113,7 @@ export function sharedPlan(profile: UserProfile, history: WorkoutSession[], now:
     }
     return { month: start, days: [...days].sort((a, b) => a - b), volumeLb: Math.round(volume), records, workouts };
   }
-  const proposal = cleanPartnerPlan(plan) ?? {};
-  if (proposal.proposedAt && proposal.proposedAt < now) delete proposal.proposedAt;
+  const proposal = currentPlan(plan, now);
   const goal = profile.training?.monthlyGoal ?? Math.min(28, 4 * (profile.weeklyGoalSessions ?? 4));
   return { ...proposal, goal, current: recap(month), previous: recap(addMonths(month, -1)) };
 }
