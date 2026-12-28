@@ -15,15 +15,16 @@ const loads = (card, step = 5) => card.locator('input[step="' + step + '"]');
 const values = locator => locator.evaluateAll(inputs => inputs.map(input => input.value));
 const swap = card => card.locator('select[aria-label^="Swap"]');
 const saved = page => page.getByText('Saved on this device', { exact: true }).waitFor();
-const expectValue = (input, value) => input.evaluate((element, expected) => new Promise((resolve, reject) => {
-  const start = performance.now();
-  function check() {
-    if (element.value === expected) resolve();
-    else if (performance.now() - start > 3000) reject(new Error('Expected ' + expected + ', saw ' + element.value));
-    else requestAnimationFrame(check);
+// A successful machine reset remounts the row. Re-resolve the locator
+// on each check so a detached field cannot report its former weight.
+async function expectValue(input, expected) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (await input.inputValue() === expected) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
-  check();
-}), value);
+  assert.equal(await input.inputValue(), expected);
+}
 
 async function fresh(week = 1, day = 1, options = {}) {
   const context = await browser.newContext({
@@ -119,6 +120,8 @@ try {
     await leg.locator('input[step="1"]').first().fill('14');
     await button(leg, 'Different machine? Start blank').tap();
     await expectValue(loads(leg).first(), '');
+    await page.reload();
+    assert.equal(await loads(leg).first().inputValue(), '');
     assert.equal(await leg.locator('input[step="1"]').first().inputValue(), '14');
     assert.ok(await button(leg, 'Log set').first().isDisabled());
     await loads(leg).first().fill('45');
