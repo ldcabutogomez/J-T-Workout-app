@@ -15,7 +15,12 @@ const engine = process.env.JNT2_WEBKIT === '1' ? webkit : chromium;
 const errors = [];
 let browser;
 try {
-  browser = await engine.launch({ proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1' } });
+  // Playwright forces Chromium loopback traffic through its proxy, even with a bypass.
+  // Use Chromium's own flags so the local preview remains reachable while external requests stay blocked.
+  const proxy = 'http://127.0.0.1:1';
+  browser = await engine.launch(engine === chromium
+    ? { args: ['--proxy-server=' + proxy, '--proxy-bypass-list=127.0.0.1'] }
+    : { proxy: { server: proxy, bypass: '127.0.0.1' } });
   const context = await browser.newContext({
     hasTouch: true, reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'America/New_York',
     viewport: { width: 390, height: 844 }, colorScheme: 'light',
