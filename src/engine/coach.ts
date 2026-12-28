@@ -1,5 +1,5 @@
 import type { EncouragementTone, SessionHighlights, WorkoutSession } from '../types';
-import { deriveHighlights, type StreakInfo } from './achievements';
+import { sumSessionVolume, type StreakInfo } from './achievements';
 import { countsTowardStats, fmtCount, weekStart, weeklyCounts } from './sessionValidity';
 
 /**
@@ -228,13 +228,9 @@ export function todayCandidates(ctx: CoachContext): CoachMessage[] {
   lastWeekStart.setDate(lastWeekStart.getDate() - 7);
   const credit = weeklyCounts(ctx.history).get(lastWeekStart.getTime()) ?? 0;
   if (credit > 0) {
-    const derived = deriveHighlights(ctx.history);
-    let volume = 0;
-    for (const session of ctx.history) {
-      const t = session.completedTime ?? session.startTime;
-      if (weekStart(t) === lastWeekStart.getTime()) volume += derived.get(session.sessionId)?.totalVolume ?? 0;
-    }
-    push(`recap:${lastWeekStart.getTime()}`, 'weekly_recap', { n: fmtCount(credit), goal: ctx.weeklyGoal, volume: Math.round(volume).toLocaleString(), unit: ctx.unit });
+    const lastWeek = counted.filter((session) => weekStart(session.completedTime ?? session.startTime) === lastWeekStart.getTime());
+    const volume = Math.round(sumSessionVolume(lastWeek, ctx.unit));
+    push(`recap:${lastWeekStart.getTime()}`, 'weekly_recap', { n: fmtCount(credit), goal: ctx.weeklyGoal, volume: volume.toLocaleString(), unit: ctx.unit });
   }
 
   const test = phaseOf(ctx.week) === 'test6' || phaseOf(ctx.week) === 'test12';

@@ -90,3 +90,11 @@ export async function stopPreview() {
   // Give the operating system a moment to release the port.
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
+
+// A tap submits a write. Wait for that exact row to commit before addressing the next Log button.
+export async function logAndWait(button) {
+  const original = await button.elementHandle();
+  await button.click();
+  await original.waitForElementState('hidden');
+  await original.dispose();
+}

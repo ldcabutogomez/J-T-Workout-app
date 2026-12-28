@@ -35,6 +35,8 @@ export interface ProgramSetPrescription {
 }
 
 export interface SwappedFrom {
+  /** Original target for a replacement that rescales the prescribed reps. */
+  repTarget?: number;
   exerciseId: string;
   exerciseName: string;
 }
@@ -101,6 +103,8 @@ export interface UserProfile {
   exerciseSwaps?: Record<string, string>;
   /** Preferred stable slot order per program workout, keyed `W{week}D{day}`. */
   exerciseOrder?: Record<string, string[]>;
+  /** Optional supplemental work, separate from prescribed slots and their swaps. */
+  lowerAccessories?: import('../program/lowerAccessories').AccessoryPlan[];
   customWorkoutTemplates?: CustomWorkoutTemplate[];
   /** Training max per swapped-in variation, keyed `${exerciseId}:${block}`. Never shared with the program lift's TM. */
   variationTrainingMaxes?: Record<string, number>;
@@ -204,6 +208,7 @@ export interface SessionHighlights {
 }
 
 export interface SessionSettingsSnapshot {
+  variationTrainingMaxes?: Record<string, number>;
   unit: WeightUnit;
   equipmentIncrement: number;
   barbellWeight: number;
@@ -346,7 +351,7 @@ export interface RunSession {
 }
 
 export interface BackupExportData {
-  version: 2 | 3 | 4 | 5 | 6;
+  version: 2 | 3 | 4 | 5 | 6 | 7;
   timestamp: number;
   profiles: UserProfile[];
   sessions: WorkoutSession[];

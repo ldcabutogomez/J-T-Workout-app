@@ -2,14 +2,16 @@ import type {
   DayPrescription,
   ExerciseSlotPrescription,
   LoadBasis,
+  LoggedExercise,
   ProgramSetPrescription,
   SourceReference,
   TierType,
   TrainingMaxKey,
   UserProfile,
+  WorkoutSession,
 } from '../types';
 import { slug } from '../lib/slug';
-import { resolveDaySwaps } from './swapOptions';
+import { resolveDaySwaps, swapConflict, swapKey } from './swapOptions';
 
 type WeekColumns = { exercise: string; weight: string; reps: string; sets: string };
 
@@ -555,6 +557,21 @@ export function getDayPrescription(week: number, day: number, profile?: UserProf
   // A customized slot keeps its custom name; swaps are settled together so no two end up on the same exercise.
   const isCustom = (slot: { exerciseId: string }) => slot.exerciseId.startsWith('custom-');
   return { ...original, exercises: resolveDaySwaps(customized, profile.exerciseSwaps, isCustom) };
+}
+
+/** Only this slot can move mid-workout. Future preferences may differ from the exercises already on screen. */
+export function getActiveSwap(session: WorkoutSession, exercise: LoggedExercise, swaps: UserProfile['exerciseSwaps']) {
+  const { slotId } = exercise;
+  const original = getOriginalDayPrescription(session.week, session.day).exercises.find(item => item.slotId === slotId);
+  if (!original?.setCount || original.exerciseId !== (exercise.swappedFrom ?? exercise).exerciseId) {
+    throw new Error('Only a programmed work or test exercise can be swapped.');
+  }
+  const [slot] = resolveDaySwaps([original], swaps);
+  if (slot.swapReview) throw new Error(slot.swapReview.detail);
+  const others = session.exercises.filter(other => other.slotId !== slotId);
+  const conflict = swapConflict(slot.exerciseId, others, !slot.swappedFrom);
+  if (conflict) throw new Error(conflict);
+  return { slot, key: swapKey(slotId, original.exerciseId) };
 }
 
 export const PRESCRIPTION_DATASET: DayPrescription[] = Array.from({ length: 12 }, (_, weekIndex) =>

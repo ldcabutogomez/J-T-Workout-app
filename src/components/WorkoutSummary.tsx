@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EncouragementTone, SessionHighlights, SessionResult, WeightUnit } from '../types';
-import { countResults, summaryHeadline, type BadgeDefinition, type StreakInfo } from '../engine/achievements';
+import type { EncouragementTone, SessionResult, WeightUnit } from '../types';
+import { countResults, summaryHeadline, type BadgeDefinition, type StreakInfo, type WorkoutHighlights } from '../engine/achievements';
 import { feedback, type FeedbackKind } from '../lib/feedback';
 import type { Celebration } from '../lib/rewards';
 import { useDialog } from '../lib/useDialog';
@@ -20,7 +20,7 @@ export interface WorkoutSummaryData {
   post?: ActivityPost;
   title: string;
   message: string;
-  highlights: SessionHighlights;
+  highlights: WorkoutHighlights;
   streak: StreakInfo;
   newBadges: BadgeDefinition[];
   unit: WeightUnit;
@@ -159,6 +159,19 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
           <Stat label="Sets" value={String(sets)} />
           <Stat label="Active time" value={formatDuration(highlights.durationMs)} />
         </section>
+
+        {highlights.accessories && (
+          <section className="card p-4 space-y-2">
+            <h2 className="text-sm font-black">Optional accessories</h2>
+            {highlights.accessories.map((item) => (
+              <div key={item.exerciseId}>
+                <strong className="text-sm">{item.label}</strong>
+                <p className="font-mono text-xs text-ink-2">{item.sets.join(' · ')}</p>
+              </div>
+            ))}
+            <p className="text-xs text-muted">Volume counts each entered load × reps once. Optional sets do not change workout credit.</p>
+          </section>
+        )}
 
         {improvements.length > 0 && (
           <section className="animate-slide-up space-y-2" style={{ animationDelay: '0.2s' }}>

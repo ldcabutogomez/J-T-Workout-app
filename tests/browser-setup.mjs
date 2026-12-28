@@ -2,7 +2,7 @@
 // the long workout flow in browser.mjs.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { assertNoHorizontalClipping, lockedContext, origin, stopPreview, waitForPreview } from './browserHelpers.mjs';
+import { assertNoHorizontalClipping, logAndWait, lockedContext, origin, stopPreview, waitForPreview } from './browserHelpers.mjs';
 
 let browser;
 try {
@@ -196,6 +196,7 @@ try {
   await hip.getByRole('button', { name: 'Log set' }).click();
   await hip.getByText('10 reps @ 80 lb').waitFor();
   await hip.getByRole('button', { name: 'Add set' }).click();
+  await hip.getByRole('button', { name: 'Log set' }).waitFor();
   assert.equal(await hip.getByRole('button', { name: 'Log set' }).count(), 1, 'a second blank set appeared');
   assert.equal(await hip.getByRole('button', { name: /^Remove Hip Abduction$/ }).count(), 0, 'cannot remove an exercise once a set is logged');
 
@@ -225,7 +226,7 @@ try {
     const inputs = row.locator('input');
     if (!(await inputs.nth(0).inputValue())) await inputs.nth(0).fill('100');
     if (!(await inputs.nth(1).inputValue())) await inputs.nth(1).fill('5');
-    await buttons.first().click();
+    await logAndWait(buttons.first());
   }
   await extraPage.getByRole('button', { name: 'Finish' }).click();
   const extraSummary = extraPage.getByRole('dialog', { name: 'Workout summary' });

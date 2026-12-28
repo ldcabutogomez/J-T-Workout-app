@@ -1,9 +1,11 @@
-import type { SessionHighlights, SessionResult, UnlockedBadge, WorkoutSession } from '../types';
+import type { SessionHighlights, SessionResult, UnlockedBadge, WeightUnit, WorkoutSession } from '../types';
+import { isLowerAccessory } from '../program/extraCatalog';
+import { historyLabel } from './extras';
 import { findAllComparableResults, isVerifiedCycleComplete } from './encouragement';
 import { countsTowardStats, meetsGoal, validCompleted, weekStart, weeklyCounts } from './sessionValidity';
 
 export { weekStart };
-import { normalizeWeight } from './jnt2Engine';
+import { convertWeight } from './jnt2Engine';
 import { workoutElapsedMs } from '../lib/workoutTimer';
 
 export type BadgeIconKey =
@@ -95,18 +97,25 @@ export const BADGES: BadgeDefinition[] = [
 ];
 
 export const DUO_BADGE_IDS = ['duo_same_day', 'duo_both_goal', 'duo_streak'];
-const LB_PER_KG = 2.20462;
 
-export function computeTotalVolume(session: WorkoutSession): number {
-  const unit = session.settingsSnapshot.unit;
+/** Convert the recorded work before rounding. Adding rounded session totals loses fractional loads. */
+export function volumeInUnit(session: WorkoutSession, unit: WeightUnit): number {
   let total = 0;
   for (const exercise of session.exercises) {
     for (const set of exercise.sets) {
       if (!set.completed || set.actualReps === null || set.load === null) continue;
-      total += set.actualReps * normalizeWeight(set.load, set.unit, unit);
+      total += convertWeight(set.actualReps * set.load, set.unit, unit);
     }
   }
-  return Math.round(total);
+  return total;
+}
+
+export function computeTotalVolume(session: WorkoutSession): number {
+  return Math.round(volumeInUnit(session, session.settingsSnapshot.unit));
+}
+
+export function sumSessionVolume(sessions: WorkoutSession[], unit: WeightUnit): number {
+  return sessions.reduce((sum, session) => sum + volumeInUnit(session, unit), 0);
 }
 
 export function countCompletedSets(session: WorkoutSession): number {
@@ -128,8 +137,22 @@ export function loggedDurationMs(session: WorkoutSession): number {
   return stamps.length >= 2 ? Math.max(...stamps) - Math.min(...stamps) : 0;
 }
 
-export function computeHighlights(session: WorkoutSession, history: WorkoutSession[]): SessionHighlights {
+export interface WorkoutHighlights extends SessionHighlights {
+  /** Derived only for the local summary. Never included in shared activity or a partner snapshot. */
+  accessories?: Array<{ exerciseId: string; label: string; sets: string[] }>;
+}
+
+export function computeHighlights(session: WorkoutSession, history: WorkoutSession[]): WorkoutHighlights {
+  const accessories = session.workoutKind === 'custom' ? [] : session.exercises
+    .filter((exercise) => exercise.isExtra && isLowerAccessory(exercise.exerciseId))
+    .map((exercise) => ({
+      exerciseId: exercise.exerciseId,
+      label: historyLabel(exercise),
+      sets: exercise.sets.filter((set) => set.completed).map((set) => `${set.actualReps} × ${set.load} ${set.unit}`),
+    }))
+    .filter((item) => item.sets.length > 0);
   return {
+    ...(accessories.length ? { accessories } : {}),
     results: findAllComparableResults(session, history),
     totalVolume: computeTotalVolume(session),
     setsCompleted: countCompletedSets(session),
@@ -220,10 +243,7 @@ export function evaluateBadges(
   const totalPrs = [...derived.keys()].filter((id) => finishedIds.has(id)).reduce((sum, id) => sum + allTimePrs(id), 0);
   const currentPrs = allTimePrs(current.sessionId);
   const earned: string[] = [];
-  const volumeLb = completed.reduce((sum, session) => {
-    const volume = derived.get(session.sessionId)?.totalVolume ?? 0;
-    return sum + (session.settingsSnapshot.unit === 'kg' ? volume * LB_PER_KG : volume);
-  }, 0);
+  const volumeLb = sumSessionVolume(completed, 'lb');
   for (const n of [50, 100, 250, 500]) if (volumeLb >= n * 1000) earned.push(`volume_${n}k`);
   for (const n of [5, 10, 25]) if (totalPrs >= n) earned.push(`prs_${n}`);
   if ([...weeklyCounts(completed).values()].some((count) => count >= 4)) earned.push('perfect_week');

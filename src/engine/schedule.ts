@@ -71,7 +71,7 @@ export function doneSlots(history: WorkoutSession[]): Map<SlotKey, DoneInfo> {
     const status = session.status as DoneStatus;
     const prior = done.get(key);
     if (prior && RANK[prior.status] >= RANK[status]) continue;
-    done.set(key, { status, date: todayKey(session.completedTime ?? session.startTime), credit: sessionCredit(session), lift: session.exercises[0]?.exerciseName ?? session.prescriptionSnapshot?.exercises[0]?.exerciseName });
+    done.set(key, { status, date: todayKey(session.completedTime ?? session.startTime), credit: sessionCredit(session), lift: session.exercises.find(exercise => !exercise.isExtra)?.exerciseName ?? session.prescriptionSnapshot?.exercises[0]?.exerciseName });
   }
   return done;
 }

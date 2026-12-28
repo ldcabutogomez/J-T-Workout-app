@@ -1,3 +1,4 @@
+import { isLowerAccessory } from '../program/extraCatalog';
 import { isExtra } from './extras';
 import type { WorkoutSession } from '../types';
 
@@ -32,7 +33,12 @@ export const plannedSetCount = (session: WorkoutSession) => loggedSets(session).
 export function countsTowardStats(session: WorkoutSession): boolean {
   if (session.isSkipped || session.isDemo) return false;
   if (validCompleted(session)) return true;
-  return session.status === 'partial' && Boolean(session.completedTime) && completedSetCount(session) > 0;
+  if (session.status !== 'partial' || !session.completedTime) return false;
+  // A logged accessory can contribute volume and records even when no required set was done.
+  // sessionCredit still uses only the original required sets.
+  return completedSetCount(session) > 0 || session.exercises.some((exercise) =>
+    isExtra(exercise) && isLowerAccessory(exercise.exerciseId) && exercise.sets.some((set) => set.completed),
+  );
 }
 
 /**

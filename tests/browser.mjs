@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { assertNoHorizontalClipping, lockedContext, origin, seedPhone, stopPreview, waitForPreview } from './browserHelpers.mjs';
+import { assertNoHorizontalClipping, logAndWait, lockedContext, origin, seedPhone, stopPreview, waitForPreview } from './browserHelpers.mjs';
 
 let browser;
 try {
@@ -59,6 +59,7 @@ try {
   await squat.getByText('Warm-up').waitFor();
   assert.equal(await squat.getByRole('checkbox').count(), 4, 'standard ramp has four steps');
   await squat.getByRole('checkbox').first().click();
+  await squat.getByRole('checkbox', { checked: true }).first().waitFor();
   assert.equal(await squat.getByRole('checkbox').first().getAttribute('aria-checked'), 'true');
   assert.equal(await page.locator('section').filter({ has: page.getByRole('heading', { name: '2" Deficit Deadlift' }) }).getByRole('checkbox').count(), 0, 'only the T1 lift has warm-ups');
   const firstLog = squat.getByRole('button', { name: 'Log set' }).first();
@@ -82,7 +83,7 @@ try {
     const inputs = row.locator('input');
     if (!(await inputs.nth(0).inputValue())) await inputs.nth(0).fill('100');
     if (!(await inputs.nth(1).inputValue())) await inputs.nth(1).fill('5');
-    await button.click();
+    await logAndWait(button);
   }
   assert.equal(await page.getByRole('button', { name: 'Log set' }).count(), 0, 'every populated Week 1 Day 1 set should be loggable');
   await page.getByRole('button', { name: 'Finish' }).click();
@@ -460,7 +461,7 @@ try {
     const inputs = button.locator('..').locator('..').locator('input');
     if (!(await inputs.nth(0).inputValue())) await inputs.nth(0).fill('100');
     if (!(await inputs.nth(1).inputValue())) await inputs.nth(1).fill('5');
-    await button.click();
+    await logAndWait(button);
   }
   await ooo.getByRole('button', { name: 'Finish' }).click();
   const oooSummary = ooo.getByRole('dialog', { name: 'Workout summary' });

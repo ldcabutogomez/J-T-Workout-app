@@ -1,4 +1,4 @@
-import { findTopSet } from './extras';
+import { findTopSet, historyKey } from './extras';
 import { cycleOf } from './cycles';
 import type { EncouragementTone, LoggedExercise, SessionResult, WorkoutSession } from '../types';
 import { normalizeWeight } from './jnt2Engine';
@@ -35,8 +35,9 @@ function compareExercise(
     load: performance.load,
     unit: performance.unit,
   };
+  const movement = historyKey(exercise);
   const comparable = candidates.flatMap((session) => session.exercises
-    .filter((item) => item.exerciseId === exercise.exerciseId)
+    .filter((item) => item.exerciseId === exercise.exerciseId && historyKey(item) === movement)
     .map((item) => ({ session, performance: topPerformance(item) }))
     .filter((item): item is { session: WorkoutSession; performance: NonNullable<ReturnType<typeof topPerformance>> } =>
       Boolean(item.performance && item.performance.reps === performance.reps),
@@ -63,7 +64,7 @@ function compareExercise(
 /** Valid sessions strictly before `current` (all valid sessions while `current` is still a live draft), newest first. */
 function comparisonCandidates(current: WorkoutSession, history: WorkoutSession[]): WorkoutSession[] {
   return history
-    .filter((item) => item.sessionId !== current.sessionId
+    .filter((item) => item.profileId === current.profileId && item.sessionId !== current.sessionId
       && countsTowardStats(item)
       && (current.completedTime === undefined || (item.completedTime ?? 0) < current.completedTime))
     .sort((a, b) => (b.completedTime ?? 0) - (a.completedTime ?? 0));
@@ -88,9 +89,9 @@ export function findComparableResult(
     .find((result) => result.kind === 'all_time_pr' || result.kind === 'previous_improvement') ?? null;
 }
 
-/** Last and best earlier top-set loads at this rep count, for the in-workout context line. */
+/** Last and best earlier top-set loads at this rep count for the given historyKey. */
 export function priorContext(
-  exerciseId: string,
+  movement: string,
   reps: number,
   history: WorkoutSession[],
   unit: 'lb' | 'kg',
@@ -100,7 +101,7 @@ export function priorContext(
     .filter((session) => session.sessionId !== excludeSessionId && countsTowardStats(session))
     .sort((a, b) => (b.completedTime ?? 0) - (a.completedTime ?? 0))
     .flatMap((session) => session.exercises
-      .filter((exercise) => exercise.exerciseId === exerciseId)
+      .filter((exercise) => historyKey(exercise) === movement)
       .map(topPerformance)
       .filter((performance): performance is NonNullable<ReturnType<typeof topPerformance>> => Boolean(performance && performance.reps === reps))
       .map((performance) => normalizeWeight(performance.load, performance.unit, unit)));
@@ -112,10 +113,11 @@ export function priorContext(
  * Order does not matter: workouts can be done in any order, so the cycle can end on any of them.
  */
 export function isVerifiedCycleComplete(current: WorkoutSession, history: WorkoutSession[]): boolean {
-  if (!validCompleted(current)) return false;
+  // Custom workouts use placeholder week/day fields and cannot fill a program slot.
+  if (current.workoutKind === 'custom' || !validCompleted(current)) return false;
   // Only this session's own cycle counts: a second run through the program has to reach all 48 again.
   const cycle = cycleOf(current);
-  const pairs = (sessions: WorkoutSession[]) => new Set(sessions.filter((item) => validCompleted(item) && cycleOf(item) === cycle).map((item) => `${item.week}:${item.day}`));
+  const pairs = (sessions: WorkoutSession[]) => new Set(sessions.filter((item) => item.workoutKind !== 'custom' && validCompleted(item) && cycleOf(item) === cycle).map((item) => `${item.week}:${item.day}`));
   const before = pairs(history.filter((item) => item.sessionId !== current.sessionId));
   const after = pairs([...history.filter((item) => item.sessionId !== current.sessionId), current]);
   return after.size === 48 && before.size < 48

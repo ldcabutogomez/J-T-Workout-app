@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import type { LoadBasis, SourceReference, TrainingMaxKey, UserProfile } from '../types';
+import { prescriptionSummary } from '../program/prescriptionSummary';
+import type { SourceReference, TrainingMaxKey, UserProfile } from '../types';
 import { getDayPrescription, REQUIRED_TRAINING_MAXES } from '../engine/jnt2Engine';
 import { WORKBOOK_AMBIGUITIES } from '../program/prescriptions';
 import { exerciseNameFor, isSwapSupported } from '../program/swapOptions';
@@ -13,13 +14,6 @@ interface ProgramTabProps {
 
 function compact(values: Partial<Record<TrainingMaxKey, number>>) {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => Number.isFinite(value) && value! > 0)) as Partial<Record<TrainingMaxKey, number>>;
-}
-
-function basisLabel(basis?: LoadBasis) {
-  if (!basis) return 'No load';
-  if (basis.kind === 'training_max') return `Block ${basis.block} ${basis.key.replace('_', ' ')} TM`;
-  if (basis.kind === 'achieved_rm') return `today’s achieved RM in ${basis.slotId}`;
-  return 'user-selected accessory load';
 }
 
 function formatSources(refs: SourceReference[]) {
@@ -100,8 +94,7 @@ export function ProgramTab({ profile, onUpdateProfile }: ProgramTabProps) {
             const mayCustomize = customizing && slot.loadBasis?.kind === 'user_selected' && slot.tier !== 'T1' && (slot.status === 'work' || slot.status === 'test');
             return <article key={slot.slotId} className={`bg-paper/70 border rounded-2xl p-4 ${slot.ambiguity ? 'border-accent/40' : 'border-line'}`}>
               <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="flex gap-2 items-center flex-wrap"><span className="text-xs px-2 py-0.5 bg-sunk rounded font-black text-accent-ink">{slot.tier}</span>{mayCustomize ? <input aria-label={`Customize ${slot.slotId}`} value={slot.exerciseName} onChange={(event) => onUpdateProfile({ ...profile, exerciseCustomizations: { ...profile.exerciseCustomizations, [slot.slotId]: event.target.value } })} className="min-w-0 flex-1 bg-surface border border-line rounded-lg px-2 py-1 text-sm font-bold" /> : <strong className="text-sm">{slot.exerciseName}</strong>}<span className="text-xs uppercase text-muted">{slot.status}</span></div>
-                <p className="text-xs text-muted mt-1">{slot.setCount ? `${slot.setCount} logged set${slot.setCount === 1 ? '' : 's'} · ${slot.repTarget ?? '—'} reps${slot.percentage ? ` · ${slot.percentage * 100}%` : ''}` : slot.notes}</p>
-                <p className="text-xs text-muted mt-1">Load basis: {basisLabel(slot.loadBasis)}</p>
+                {prescriptionSummary(slot, profile).map(line => <p key={line} className="text-xs text-muted mt-1">{line}</p>)}
                 {slot.ambiguity && <p className="text-xs text-accent-ink mt-2"><AlertCircle className="inline w-4 h-4 mr-1" />{slot.ambiguity}</p>}
               </div></div>
               <p className="text-xs font-mono text-muted mt-2 break-all">{formatSources(slot.sourceRefs)}</p>

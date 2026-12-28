@@ -2,10 +2,10 @@ import type { AvatarColor, ColorTheme, UserProfile, WorkoutSession } from '../ty
 import { AVATAR_COLORS, AVATAR_THUMB_MAX_CHARS, isJpegDataUrl } from '../lib/avatar';
 import { isColorTheme, themeForProfile } from '../lib/theme';
 import { liftOf, nextWorkout, defaultSchedule, fromDateKey, isWeekCode, todayKey, weekCodes } from './schedule';
-import { countResults, deriveHighlights, streakFromCounts } from './achievements';
+import { countResults, deriveHighlights, streakFromCounts, volumeInUnit } from './achievements';
 import { normalizeWeight } from './jnt2Engine';
 import { levelFor } from './xp';
-import { programExercises, requiredExercises } from './extras';
+import { historyKey, requiredExercises } from './extras';
 import { historyForCycle, profileCycleId } from './cycles';
 import { batteryDebuff } from './debuff';
 import { flairById, tauntText, type Taunt } from '../lib/perks';
@@ -191,7 +191,7 @@ export function snapshotFromHistory(
   for (const session of counted) {
     const highlights = derived.get(session.sessionId);
     if (!highlights) continue;
-    const lb = normalizeWeight(highlights.totalVolume, session.settingsSnapshot.unit, 'lb');
+    const lb = volumeInUnit(session, 'lb');
     const prs = countResults(highlights.results, 'all_time_pr');
     volumeLb += lb;
     prCount += prs;
@@ -284,7 +284,7 @@ function liveFields(profile: UserProfile, history: WorkoutSession[], now: number
 /**
  * Average % change in estimated 1RM per lift: the strongest set in the last four full weeks plus this one, against the
  * strongest set before that. Only lifts trained in both windows count, and each lift's change is capped so one odd set
- * cannot decide the score. Null when no lift overlaps. Extras are left out, as they are everywhere else.
+ * cannot decide the score. Null when no lift overlaps. Optional sets add volume and PRs but stay out of the programmed-strength score.
  */
 function strengthTrendFromHistory(finished: WorkoutSession[], now: number): number | null {
   const cutoff = new Date(weekStart(now));
@@ -295,10 +295,11 @@ function strengthTrendFromHistory(finished: WorkoutSession[], now: number): numb
     const into = (session.completedTime ?? session.startTime) >= cutoff.getTime() ? recent : earlier;
     for (const exercise of session.exercises) {
       if (exercise.isExtra) continue;
+      const movement = historyKey(exercise);
       for (const set of exercise.sets) {
         if (!set.completed || set.actualReps === null || set.load === null || set.actualReps < 1 || set.actualReps > MAX_REPS_FOR_E1RM) continue;
         const e1rm = estimateOneRepMax(normalizeWeight(set.load, set.unit, 'lb'), set.actualReps);
-        if (e1rm > (into.get(exercise.exerciseId) ?? 0)) into.set(exercise.exerciseId, e1rm);
+        if (e1rm > (into.get(movement) ?? 0)) into.set(movement, e1rm);
       }
     }
   }

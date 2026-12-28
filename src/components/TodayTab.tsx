@@ -1,3 +1,10 @@
+import { AccessorySheet } from './AccessorySheet';
+import type { AccessoryChange } from '../program/lowerAccessories';
+import { prescriptionSummary } from '../program/prescriptionSummary';
+import { isLowerAccessory } from '../program/extraCatalog';
+import { cleanNote, lastExtraSet } from '../engine/sessionEngine';
+import { groupOfDay } from '../engine/schedule';
+import { historyKey } from '../engine/extras';
 import { AddExerciseSheet } from './AddExerciseSheet';
 import { programExercises, requiredExercises } from '../engine/extras';
 import { PlateCalculatorModal } from './PlateCalculatorModal';
@@ -34,6 +41,7 @@ import { ExerciseHowTo } from './ExerciseHowTo';
 interface TodayTabProps {
   /** Exercises the lifter adds to the workout themselves. */
   extras?: {
+    onCustomize: (change: AccessoryChange) => Promise<void>;
     onAdd: (name: string) => Promise<boolean>;
     onAddSet: (slotId: string) => void;
     onRemoveSet: (slotId: string, setId: string) => void;
@@ -57,8 +65,8 @@ interface TodayTabProps {
   /** Save the lifter's note for one exercise, or for the whole workout. */
   onExerciseNote?: (slotId: string, text: string) => void;
   onSessionNote?: (text: string) => void;
-  onSetVariationTm?: (exerciseId: string, block: 1 | 2, value: number | null) => void;
-  onClearLoads?: (slotId: string) => void;
+  onSetVariationTm?: (slotId: string, exerciseId: string, block: 1 | 2, value: number | null) => void;
+  onClearLoads?: (slotId: string) => Promise<boolean>;
   coach?: CoachMessage | null;
   onDismissCoach?: (id: string) => void;
   /** The workout to do next, from the calendar. Falls back to the saved program position. */
@@ -114,8 +122,16 @@ export function TodayTab({
   const [showHelp, setShowHelp] = useState(false);
   // The weight the plate calculator is open for, or null when it is closed.
   const [plateTarget, setPlateTarget] = useState<number | null>(null);
+  const [customizing, setCustomizing] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [reopened, setReopened] = useState<Record<string, boolean>>({});
+  const [loadResets, setLoadResets] = useState<Record<string, number>>({});
+  const clearLoads = async (slotId: string) => {
+    if (!await onClearLoads?.(slotId)) return false;
+    // Also clear edits that exist only in the inputs, even when the saved load was already blank.
+    setLoadResets(values => ({ ...values, [slotId]: (values[slotId] ?? 0) + 1 }));
+    return true;
+  };
   // The load currently typed into each T1 exercise's first (RM) set, so the warm-up ramp follows it.
   const [topDraft, setTopDraft] = useState<Record<string, number | ''>>({});
   const { drag: exerciseDrag, bind: bindExerciseDrag } = useDragMove({
@@ -123,6 +139,17 @@ export function TodayTab({
     onDrop: onReorderExercise,
   });
   if (!profile) return <div className="p-6 text-center text-muted">Loading local profiles…</div>;
+
+  const current = activeSession ?? next;
+  const lower = current && groupOfDay(current.day) === 'legs' && !activeSession?.isEditingCompleted && activeSession?.workoutKind !== 'custom';
+  const editor = lower && customizing && extras && (
+    <AccessorySheet key={profile.id} profile={profile} active={activeSession} week={current.week} day={current.day as 1 | 3}
+      programmed={activeSession ? programExercises(activeSession) : getDayPrescription(current.week, current.day, profile).exercises}
+      history={history} onChange={extras.onCustomize} onClose={() => setCustomizing(false)} />
+  );
+  const customize = lower && extras && (
+    <button type="button" className="btn-secondary mt-3 min-h-12 w-full" onClick={() => setCustomizing(true)}>Customize Workout</button>
+  );
 
   if (!activeSession) {
     const runSummary = currentWeekRunSummary(runs);
@@ -133,6 +160,7 @@ export function TodayTab({
     const whenText = !slot.date ? '' : slot.reason === 'today' ? 'Today' : slot.reason === 'missed' ? `Missed · was ${fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long' })}` : fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
     return (
       <div className="space-y-4">
+        {editor}
         {streak && <WeekCard profile={profile} streak={streak} battery={battery ?? null} />}
         {weekStrip}
         {coach && onDismissCoach && <CoachCard message={coach} onDismiss={onDismissCoach} />}
@@ -141,7 +169,7 @@ export function TodayTab({
             <div>
               <span className="block text-xs uppercase font-extrabold tracking-widest text-accent-ink">Next scheduled session</span>
               {whenText && <span className={`mt-0.5 block text-sm font-bold ${slot.reason === 'missed' ? 'text-bad' : 'text-ink-2'}`}>{whenText}</span>}
-              <h1 className="text-2xl sm:text-3xl font-black text-ink mt-1">{prescription.title}</h1>
+              <h1 className="text-2xl sm:text-3xl font-black text-ink mt-1">{prescription.exercises[0]?.swappedFrom ? `Day ${slot.day} — ${prescription.exercises[0].exerciseName}` : prescription.title}</h1>
               <p className="text-xs text-muted font-mono mt-1">Week {slot.week} of 12 · Day {slot.day} of 4</p>
             </div>
             <button onClick={() => setShowHelp(true)} className="shrink-0 self-start min-h-11 min-w-11 flex items-center justify-center rounded-xl bg-sunk text-ink-2" aria-label="Set notation help"><HelpCircle className="w-5 h-5" /></button>
@@ -163,6 +191,7 @@ export function TodayTab({
             <button disabled={done || missing.length > 0} onClick={() => onStartWorkout()} className="flex-1 min-h-14 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent font-black rounded-2xl uppercase tracking-wider active:scale-[0.98] transition">Start workout</button>
             <button disabled={done} onClick={() => onSkipSession()} className="min-h-14 px-4 bg-sunk disabled:opacity-50 border border-line rounded-2xl text-xs font-bold">Skip</button>
           </div>
+          {!done && customize}
           {!done && onMoveNext && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <button type="button" onClick={onMoveNext} className="min-h-11 rounded-xl px-1 text-sm font-bold text-accent-ink underline underline-offset-2">Not today? Move this workout</button>
@@ -198,14 +227,16 @@ export function TodayTab({
                     <strong className="text-sm text-ink">{slot.exerciseName}</strong>
                     {slot.status !== 'work' && <span className="text-xs uppercase text-muted">{slot.status}</span>}
                   </div>
-                  <ExerciseSwap slot={slot} profile={profile} history={history} onSetVariationTm={onSetVariationTm} siblings={prescription.exercises.filter((other) => other.slotId !== slot.slotId && (other.status === 'work' || other.status === 'test')).map((other) => other.exerciseId)} onSwap={onSwapExercise} />
-                  <p className="text-xs text-muted mt-1">
-                    {slot.status === 'work' || slot.status === 'test'
-                      ? slot.setType === 'mrs'
-                        ? `${slot.repTarget}RM + ${slot.mrsAdditionalSets} additional MRS (${slot.setCount} logged sets)`
-                        : `${slot.setCount} set${slot.setCount === 1 ? '' : 's'}${slot.repTarget ? ` · ${slot.repTarget} reps` : ''}${slot.percentage ? ` · ${slot.percentage * 100}%` : ''}`
-                      : slot.notes}
-                  </p>
+                  <ExerciseSwap
+                    slot={slot}
+                    week={slot.week}
+                    settings={profile}
+                    history={history}
+                    onSetVariationTm={onSetVariationTm}
+                    siblings={prescription.exercises.filter((other) => other.slotId !== slot.slotId && (other.status === 'work' || other.status === 'test'))}
+                    onSwap={onSwapExercise}
+                  />
+                  {prescriptionSummary(slot, profile).map(line => <p key={line} className="text-xs text-muted mt-1">{line}</p>)}
                   {slot.ambiguity && <p className="text-xs text-accent-ink mt-2"><AlertTriangle className="inline w-3.5 h-3.5 mr-1" />{slot.ambiguity}</p>}
                 </div>
               </div>
@@ -228,6 +259,7 @@ export function TodayTab({
 
   return (
     <div className="space-y-6">
+      {editor}
       <section className="bg-surface border border-accent/40 rounded-3xl p-4 shadow-lg">
         <div className="flex justify-between gap-3">
           <div>
@@ -240,10 +272,15 @@ export function TodayTab({
             <button onClick={() => setShowHelp(true)} className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-sunk" aria-label="Set notation help"><HelpCircle className="w-5 h-5" /></button>
           </div>
         </div>
+        {customize}
       </section>
       <SessionProgress session={activeSession} profile={profile} onToggleTimer={onToggleTimer} />
 
       {activeSession.exercises.map((exercise, exerciseIndex) => {
+        const inputKey = `${activeSession.sessionId}:${exercise.slotId}:${exercise.exerciseId}:${exercise.loadNotation}`;
+        const accessory = isLowerAccessory(exercise.exerciseId);
+        const prior = exercise.isExtra && accessory && exercise.loadNotation
+          ? lastExtraSet(history.filter(s => s.profileId === activeSession.profileId), exercise.exerciseId, activeSession.settingsSnapshot.unit, exercise.loadNotation) : null;
         const isActive = exercise.sets.some((set) => set.setId === currentSetId);
         const tierColor = exercise.tier === 'T1' ? 'var(--color-accent)' : exercise.tier.startsWith('T2') ? 'var(--color-ink-2, var(--color-ink))' : 'var(--color-muted, var(--color-line))';
         // An added exercise stays open so another set can always be added.
@@ -266,7 +303,7 @@ export function TodayTab({
         <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} style={{ '--tier-color': tierColor, transform: exerciseDrag?.key === exercise.slotId ? `translate(${exerciseDrag.dx}px, ${exerciseDrag.dy}px)` : undefined, zIndex: exerciseDrag?.key === exercise.slotId ? 45 : undefined, pointerEvents: exerciseDrag?.key === exercise.slotId ? 'none' : undefined } as React.CSSProperties} className={`exercise-card ${isActive ? 'exercise-card-active' : ''} ${exercise.manualLoadDecisionPending ? 'exercise-card-alert' : ''} ${exerciseDrag?.overDate === exercise.slotId ? 'ring-2 ring-accent' : ''}`}>
           <div className="exercise-head">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-muted">{activeSession.workoutKind === 'custom' ? `Exercise ${exerciseIndex + 1} of ${programCount}` : exercise.isExtra ? 'Added by you' : `Exercise ${exerciseIndex + 1} of ${programCount}`}</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-muted">{activeSession.workoutKind === 'custom' ? `Exercise ${exerciseIndex + 1} of ${programCount}` : exercise.isExtra ? 'Added by you' : `Exercise ${programExercises(activeSession).indexOf(exercise) + 1} of ${programCount}`}</p>
               <div className="flex items-center gap-1">
                 <GripVertical className="h-4 w-4 text-muted" aria-label="Hold and drag to reorder" />
                 <button type="button" disabled={exerciseIndex === 0} onClick={() => onReorderExercise(exercise.slotId, activeSession.exercises[exerciseIndex - 1].slotId)} className="flex h-9 w-9 items-center justify-center rounded-lg bg-paper disabled:opacity-30" aria-label={`Move ${exercise.exerciseName} up`}><ArrowUp className="h-4 w-4" /></button>
@@ -279,20 +316,37 @@ export function TodayTab({
               <h2 className="font-black text-ink">{exercise.exerciseName}</h2>
               {exercise.status !== 'work' && <span className="text-xs uppercase text-muted">{exercise.status}</span>}
             </div>
-            {!exercise.isExtra && <ExerciseSwap slot={exercise} profile={profile} history={history} onSetVariationTm={onSetVariationTm} onClearLoads={onClearLoads} siblings={activeSession.exercises.filter((other) => other.slotId !== exercise.slotId && (other.status === 'work' || other.status === 'test')).map((other) => other.exerciseId)} locked={activeSession.isEditingCompleted || exercise.sets.some((set) => set.completed)} lockedReason={activeSession.isEditingCompleted ? 'Swaps are disabled while editing history.' : 'Completed sets stay attached to this exercise, so it cannot be replaced now. Undo them to swap it.'} onSwap={onSwapExercise} />}
+            {!exercise.isExtra && <ExerciseSwap
+              slot={exercise}
+              week={activeSession.week}
+              settings={activeSession.settingsSnapshot}
+              history={history}
+              onSetVariationTm={onSetVariationTm}
+              onClearLoads={onClearLoads && clearLoads}
+              siblings={activeSession.exercises.filter((other) => other.slotId !== exercise.slotId && (other.status === 'work' || other.status === 'test'))}
+              locked={activeSession.isEditingCompleted || exercise.sets.some((set) => set.completed)}
+              lockedReason={activeSession.isEditingCompleted ? 'Swaps are disabled while editing history.' : 'Completed sets stay attached to this exercise, so it cannot be replaced now. Undo them to swap it.'}
+              onSwap={onSwapExercise}
+            />}
+            {exercise.isExtra && accessory && <p className="mt-2 text-sm text-ink-2">
+              <strong>{NOTATION_LABEL[exercise.loadNotation ?? 'unspecified']}</strong>
+              {exercise.exerciseId === 'bulgarian-split-squat' && ' · Reps per leg. Log both legs once.'}
+              {isSetupSpecific(exercise.loadNotation) && ' · Match the previous machine setup.'}
+              {prior && <span className="block">Last set · {prior.load} {activeSession.settingsSnapshot.unit} × {prior.reps}</span>}
+            </p>}
             {exercise.notes && <p className="text-xs text-muted mt-1">{exercise.notes}</p>}
           </div>
 
           <ExerciseHowTo exerciseId={exercise.exerciseId} exerciseName={exercise.exerciseName} />
 
-          {exercise.manualLoadDecisionPending && (
+          {exercise.manualLoadDecisionPending && exercise.achievedRMReps != null && (
             <BackoffDecision unit={activeSession.settingsSnapshot.unit} increment={activeSession.settingsSnapshot.equipmentIncrement} warning={exercise.rmMismatchWarning} onSave={(load) => onBackoffDecision(exercise.slotId, load)} />
           )}
 
           {exercise.tier === 'T1' && exercise.sets.length > 0 && !activeSession.isEditingCompleted && (
             <WarmupList
               exercise={exercise}
-              draftLoad={topDraft[exercise.slotId]}
+              draftLoad={topDraft[inputKey]}
               barbell={activeSession.settingsSnapshot.barbellWeight}
               increment={activeSession.settingsSnapshot.equipmentIncrement}
               onToggle={(stepId) => onToggleWarmup(exercise.slotId, stepId)}
@@ -302,7 +356,25 @@ export function TodayTab({
           {exercise.sets.length === 0 ? (
             <div className="rounded-2xl bg-paper/60 border border-line p-3 text-xs text-muted">No logged sets for this {exercise.status} slot.</div>
           ) : exercise.sets.map((set, index) => (
-            <SetRow key={set.setId} extra={exercise.isExtra === true} onRemove={exercise.isExtra && extras && !set.completed && exercise.sets.length > 1 ? () => extras.onRemoveSet(exercise.slotId, set.setId) : undefined} large={profile.largeGymMode === true} onPlates={setPlateTarget} set={set} setNumber={index + 1} unit={set.unit} increment={activeSession.settingsSnapshot.equipmentIncrement} onLoadChange={index === 0 && exercise.tier === 'T1' ? (value) => setTopDraft((drafts) => (drafts[exercise.slotId] === value ? drafts : { ...drafts, [exercise.slotId]: value })) : undefined} isCurrent={set.setId === currentSetId} context={set.completed || (set.type !== 'rm_target' && set.type !== 'test') ? undefined : contextLine(exercise.exerciseId, set.prescribedReps, history, set.unit, activeSession.sessionId)} disabled={Boolean(exercise.manualLoadDecisionPending && set.type === 'backoff')} onLog={(reps, load, rir, declined) => onLogSet(exercise.slotId, set.setId, reps, load, rir, declined)} onUndo={() => onUndoSet(exercise.slotId, set.setId)} />
+            <SetRow
+              key={`${inputKey}:${set.setId}`}
+              resetNumber={loadResets[exercise.slotId]}
+              decision={set.type === 'backoff' ? exercise.manualBackoffLoad : undefined}
+              extra={exercise.isExtra === true}
+              onRemove={exercise.isExtra && extras && !set.completed && exercise.sets.length > 1 ? () => extras.onRemoveSet(exercise.slotId, set.setId) : undefined}
+              large={profile.largeGymMode === true}
+              onPlates={accessory && exercise.loadNotation !== 'barbell_total' ? undefined : setPlateTarget}
+              set={set}
+              setNumber={index + 1}
+              unit={set.unit}
+              increment={activeSession.settingsSnapshot.equipmentIncrement}
+              onLoadChange={index === 0 && exercise.tier === 'T1' ? (value) => setTopDraft((drafts) => (drafts[inputKey] === value ? drafts : { ...drafts, [inputKey]: value })) : undefined}
+              isCurrent={set.setId === currentSetId}
+              context={set.completed || (set.type !== 'rm_target' && set.type !== 'test') ? undefined : contextLine(historyKey(exercise), set.prescribedReps, history, set.unit, activeSession.sessionId)}
+              disabled={Boolean(exercise.manualLoadDecisionPending && set.type === 'backoff')}
+              onLog={(reps, load, rir, declined) => onLogSet(exercise.slotId, set.setId, reps, load, rir, declined)}
+              onUndo={() => onUndoSet(exercise.slotId, set.setId)}
+            />
           ))}
           {onExerciseNote && <NoteField label="Exercise note" value={exercise.userNote ?? ''} onSave={(text) => onExerciseNote(exercise.slotId, text)} />}
           {exercise.isExtra && extras && (
@@ -328,7 +400,7 @@ export function TodayTab({
         <button onClick={onCompleteWorkout} className="min-h-12 bg-ok text-on-accent rounded-2xl text-xs font-black uppercase">{activeSession.isEditingCompleted ? 'Save edits' : 'Finish'}</button>
       </section>
       {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
-      {addOpen && extras && <AddExerciseSheet history={history} existingIds={activeSession.exercises.map((item) => item.exerciseId)} onAdd={extras.onAdd} onClose={() => setAddOpen(false)} />}
+      {addOpen && extras && <AddExerciseSheet history={history} existingIds={activeSession.exercises.flatMap(item => [item.exerciseId, item.exerciseName])} onAdd={extras.onAdd} onClose={() => setAddOpen(false)} />}
       <PlateCalculatorModal isOpen={plateTarget !== null} onClose={() => setPlateTarget(null)} targetWeight={plateTarget ?? 0} barbellWeight={activeSession.settingsSnapshot.barbellWeight} unit={activeSession.settingsSnapshot.unit} />
     </div>
   );
@@ -336,23 +408,26 @@ export function TodayTab({
 
 type SwapSlot = SwappableSlot & { swapReview?: SwapReview; loadNotation?: LoadNotation };
 
-function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, lockedReason, onSwap, onSetVariationTm, onClearLoads }: {
+function ExerciseSwap({ slot, week, settings, history, siblings = [], locked = false, lockedReason, onSwap, onSetVariationTm, onClearLoads }: {
   slot: SwapSlot;
-  profile: UserProfile;
+  week: number;
+  settings: Pick<UserProfile, 'unit' | 'variationTrainingMaxes'>;
   history: WorkoutSession[];
   /** The final exercises in the day's other slots, so a swap that would repeat one is shown as unavailable. */
-  siblings?: string[];
+  siblings?: SwappableSlot[];
   locked?: boolean;
   lockedReason?: string;
   onSwap: (slotId: string, originalExerciseId: string, alternativeId: string) => void;
-  onSetVariationTm?: (exerciseId: string, block: 1 | 2, value: number | null) => void;
-  onClearLoads?: (slotId: string) => void;
+  onSetVariationTm?: (slotId: string, exerciseId: string, block: 1 | 2, value: number | null) => void;
+  onClearLoads?: (slotId: string) => Promise<boolean>;
 }) {
   const options = getSwapOptions(slot, siblings);
   const review = slot.swapReview;
   const notation = slot.loadNotation ?? loadNotationFor(slot.exerciseId, slot.exerciseName);
-  const last = lastLoggedFor(slot.exerciseId, history);
-  const variation = slot.swappedFrom && slot.loadBasis?.kind === 'training_max' ? slot.loadBasis : null;
+  const last = lastLoggedFor(slot.exerciseId, history, isLowerAccessory(slot.exerciseId) ? notation : undefined);
+  const variation = slot.swappedFrom && (slot.loadBasis?.kind === 'training_max' || slot.tier === 'T1');
+  const block = week <= 6 ? 1 : 2;
+  const variationMax = settings.variationTrainingMaxes?.[`${slot.exerciseId}:${block}`];
   if (!options && !review) return null;
   const selected = options?.alternatives.find((item) => item.id === options.selectedId);
   const reasonOf = (item: { disabledReason?: string; fit: string }) => (item.disabledReason ? 'unavailable' : '');
@@ -373,7 +448,7 @@ function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, l
             onChange={(event) => onSwap(slot.slotId, options.original.exerciseId, event.target.value)}
             className="min-w-0 flex-1 min-h-9 bg-paper disabled:opacity-50 border border-line rounded-xl px-2 text-xs normal-case font-bold text-accent-ink"
           >
-            <option value="">Program: {options.original.exerciseName}</option>
+            <option value="" disabled={Boolean(options.originalDisabledReason)} title={options.originalDisabledReason}>Program: {options.original.exerciseName}</option>
             {(['direct', 'conditional', 'different'] as const).map((fit) => {
               const items = options.alternatives.filter((item) => item.fit === fit);
               if (items.length === 0) return null;
@@ -382,7 +457,7 @@ function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, l
                 <optgroup key={fit} label={label}>
                   {items.map((item) => {
                     const why = reasonOf(item);
-                    return <option key={item.id} value={item.id} disabled={Boolean(item.disabledReason)} title={item.disabledReason ?? item.schemeSummary}>{item.name}{why ? ` (${why})` : ''}{item.schemeSummary && !why ? ' (rescaled sets and reps)' : ''}</option>;
+                    return <option key={item.id} value={item.id} disabled={Boolean(item.disabledReason)} title={item.disabledReason ?? item.schemeSummary}>{item.name}{why ? ` (${why})` : ''}{item.schemeSummary && !why ? ' (adjusted reps)' : ''}</option>;
                   })}
                 </optgroup>
               );
@@ -390,6 +465,7 @@ function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, l
           </select>
         </label>
       )}
+      {options?.originalDisabledReason && <p className="mt-1 text-xs text-muted">{options.original.exerciseName} · {options.originalDisabledReason}</p>}
       {locked && lockedReason && <p className="mt-1 text-xs text-muted">{lockedReason}</p>}
       {options && options.alternatives.some((item) => item.disabledReason) && (
         <ul className="mt-1 space-y-0.5 text-xs text-muted">
@@ -398,19 +474,26 @@ function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, l
       )}
       {selected?.schemeSummary && <p className="mt-1 text-xs text-muted">{selected.schemeSummary}.</p>}
       {selected?.note && <p className="mt-1 text-xs text-muted">{selected.note}</p>}
-      {slot.swappedFrom && !locked && <p className="mt-1 text-xs text-muted">Swapped from {slot.swappedFrom.exerciseName}. Remembered for this slot while it is the same program exercise. Loads here come only from {slot.exerciseName}'s own history.</p>}
+      {slot.swappedFrom && !locked && <p className="mt-1 text-xs text-muted">Swapped from {slot.swappedFrom.exerciseName}. Remembered for this slot while it is the same program exercise. Suggestions use only {slot.exerciseName}’s own history{variation && ' or training max'}.</p>}
       {variation && onSetVariationTm && (
         <label className="mt-2 flex items-center gap-2 text-xs font-bold text-ink">
-          <span className="shrink-0">{slot.exerciseName} training max ({profile.unit}, block {variation.block})</span>
+          <span>{slot.exerciseName} training max ({settings.unit}, block {block})</span>
           <input
             type="number"
             inputMode="decimal"
             min={0}
             step="any"
-            defaultValue={profile.variationTrainingMaxes?.[`${slot.exerciseId}:${variation.block}`] ?? ''}
-            key={`${slot.exerciseId}:${variation.block}:${profile.variationTrainingMaxes?.[`${slot.exerciseId}:${variation.block}`] ?? ''}`}
-            onBlur={(event) => onSetVariationTm(slot.exerciseId, variation.block, event.target.value === '' ? null : Number(event.target.value))}
-            placeholder="Required for loads"
+            disabled={locked}
+            defaultValue={variationMax ?? ''}
+            key={`${slot.exerciseId}:${block}:${variationMax ?? ''}`}
+            onBlur={(event) => {
+              const input = event.currentTarget;
+              const value = input.value === '' && !input.validity.badInput ? null : input.valueAsNumber;
+              // Keep the saved max visible until the profile and workout commit together.
+              input.value = variationMax?.toString() ?? '';
+              if (value !== (variationMax ?? null)) onSetVariationTm(slot.slotId, slot.exerciseId, block, value);
+            }}
+            placeholder={slot.loadBasis?.kind === 'training_max' ? 'Required for loads' : 'Optional'}
             aria-label={`${slot.exerciseName} training max`}
             className="min-w-0 flex-1 min-h-9 rounded-xl border border-line bg-paper px-2 text-xs"
           />
@@ -432,17 +515,32 @@ function ExerciseSwap({ slot, profile, history, siblings = [], locked = false, l
 /** A note the lifter writes for themselves: technique cues, pain, equipment. Saved when the field is left. */
 function NoteField({ label, value, onSave }: { label: string; value: string; onSave: (text: string) => void }) {
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  const typing = useRef(false);
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    // A slower save may finish after the lifter has already resumed editing this note.
+    if (submitted.current === value) submitted.current = null;
+    if (!typing.current && submitted.current === null) setText(value);
+  }, [value]);
   return (
     <details open={value.length > 0} className="group">
-      <summary className="flex min-h-9 cursor-pointer items-center text-xs font-bold uppercase tracking-wider text-muted">{value ? `${label} (saved)` : `Add ${label.toLowerCase()}`}</summary>
+      <summary className="flex min-h-9 cursor-pointer items-center text-xs font-bold uppercase tracking-wider text-muted">{text !== value ? `${label} (unsaved)` : value ? `${label} (saved)` : `Add ${label.toLowerCase()}`}</summary>
       <textarea
         aria-label={label}
         value={text}
         maxLength={500}
         rows={2}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={() => { if (text !== value) onSave(text); }}
+        onChange={(event) => { typing.current = true; setText(event.target.value); }}
+        onBlur={() => {
+          if (!typing.current) return;
+          typing.current = false;
+          const cleaned = cleanNote(text);
+          const next = cleaned.trim() ? cleaned : '';
+          setText(next);
+          if (next === (submitted.current ?? value)) return;
+          submitted.current = next;
+          onSave(next);
+        }}
         placeholder="Technique, pain, equipment, how it felt…"
         className="field mt-1 min-h-16 py-2 text-sm"
       />
@@ -515,8 +613,10 @@ function SessionProgress({ session, profile, onToggleTimer }: { session: Workout
   );
 }
 
-function SetRow({ set, setNumber, unit, increment, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
+function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
   set: LoggedSet;
+  resetNumber?: number;
+  decision?: number;
   setNumber: number;
   unit: 'lb' | 'kg';
   increment: number;
@@ -535,7 +635,9 @@ function SetRow({ set, setNumber, unit, increment, disabled, isCurrent, context,
   onLog: (reps: number, load: number, rir: number, declined?: boolean) => void;
   onUndo: () => void;
 }) {
-  const [load, setLoad] = useState<number | ''>(set.load ?? '');
+  // Undefined follows automatic suggestions. Both zero and an explicitly cleared input are edits.
+  const [manualLoad, setLoad] = useState<number | ''>();
+  const load = manualLoad ?? set.load ?? '';
   const [reps, setReps] = useState<number | ''>(set.actualReps ?? (set.type === 'mrs' || set.customMode === 'failure' ? '' : set.prescribedReps));
   const [rir, setRir] = useState(set.rir ?? 2);
   // When logging a set makes this one the next, bring it into view so the lifter never has to hunt for it.
@@ -549,11 +651,14 @@ function SetRow({ set, setNumber, unit, increment, disabled, isCurrent, context,
     wasCurrent.current = isCurrent;
   }, [isCurrent]);
   useEffect(() => { onLoadChange?.(load); }, [load]);
+  // Editing a supplemental exercise's target is an explicit equipment/load selection.
+  const extraTarget = extra ? set.load : undefined;
+  useEffect(() => { setLoad(undefined); }, [set.completed, resetNumber, extraTarget]);
+  useEffect(() => { if (decision !== undefined) setLoad(undefined); }, [decision]);
   useEffect(() => {
-    setLoad(set.load ?? '');
     setReps(set.actualReps ?? (set.type === 'mrs' || set.customMode === 'failure' ? '' : set.prescribedReps));
     setRir(set.rir ?? 2);
-  }, [set.load, set.actualReps, set.rir, set.completed, set.type, set.prescribedReps]);
+  }, [set.actualReps, set.rir, set.completed, set.type, set.prescribedReps, set.customMode]);
 
   if (set.completed) {
     return (
@@ -584,6 +689,11 @@ function SetRow({ set, setNumber, unit, increment, disabled, isCurrent, context,
         <button type="button" onClick={() => onPlates(Number(load))} className="mt-2 min-h-9 rounded-xl bg-sunk px-3 text-xs font-bold text-accent-ink">Plates for {Number(load)} {unit}</button>
       )}
       {problem && <p role="alert" className="mt-2 text-xs font-bold text-bad">{problem}</p>}
+      {manualLoad !== undefined && manualLoad !== (set.load ?? '') && (
+        <div className="mt-2 text-xs text-muted">Log the set to save your edit.{' '}
+          {set.load !== null && <button type="button" onClick={() => setLoad(undefined)} className="min-h-9 font-bold text-accent-ink">Use {set.load} {unit} instead</button>}
+        </div>
+      )}
       {set.suggested && load !== '' && Number(load) === set.load && (
         <p className="mt-2 text-xs font-semibold text-accent-ink">{set.suggested === 'tm' ? 'Suggested from your training max. Adjust to what you can do today.' : 'Suggested from last time. Adjust to what you can do today.'}</p>
       )}

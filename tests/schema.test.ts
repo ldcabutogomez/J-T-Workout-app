@@ -93,7 +93,7 @@ test('export writes the current version and a v2 backup still imports, with bad 
   assert.equal(restored.weeklyGoalSessions, undefined, 'the bad field was dropped, the profile survived');
   assert.equal(restored.schemaVersion, SCHEMA_VERSION);
 
-  const tooNew = await target.importBackup(JSON.stringify({ ...exported, version: 7 }), 'replace-all');
+  const tooNew = await target.importBackup(JSON.stringify({ ...exported, version: SCHEMA_VERSION + 1 }), 'replace-all');
   assert.equal(tooNew.success, false);
   assert.match(tooNew.message, /newer version/);
 });

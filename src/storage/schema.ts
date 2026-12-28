@@ -1,3 +1,4 @@
+import { validAccessoryPlans } from '../program/lowerAccessories';
 import type { BackupExportData, UserProfile } from '../types';
 
 /**
@@ -7,9 +8,10 @@ import type { BackupExportData, UserProfile } from '../types';
  *   4: supplemental run records are included in backups.
  *   5: profiles can store the gender used by activity muscle maps.
  *   6: profiles can store appearance, birthday, exercise order, and custom workout templates.
+ *   7: optional per-day accessories with an explicit load unit and notation.
  * Add a step to `migrateBackup` / `sanitizeProfile` whenever the shape changes, never edit an old one.
  */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 export const BACKUP_APP = 'GZCL_Jacked_And_Tan_2_Partner_Engine';
 /** Oldest backup version this build can still read. */
 export const OLDEST_BACKUP_VERSION = 2;
@@ -31,6 +33,7 @@ const bool: Clean = (value) => (typeof value === 'boolean' ? value : undefined);
 
 /** Each optional profile field: returns the value if it is usable, or undefined to drop it. */
 const OPTIONAL_PROFILE_FIELDS: Record<string, Clean> = {
+  lowerAccessories: (value) => validAccessoryPlans(value) ? value : undefined,
   gender: (value) => (value === 'male' || value === 'female' ? value : undefined),
   cycleCompleted: bool,
   hapticsEnabled: bool,
@@ -141,7 +144,12 @@ export function migrateBackup(raw: unknown): BackupMigration {
   if (value.version === 5) {
     value = { ...value, version: 6 };
   }
+  // No existing exercise or weight is migrated into a preference.
+  if (value.version === 6) value = { ...value, version: 7 };
   if (Array.isArray(value.profiles)) {
+    if (value.profiles.some(p => isObject(p) && 'lowerAccessories' in p && !validAccessoryPlans(p.lowerAccessories))) {
+      return { ok: false, message: 'Invalid lower-body preferences. No data was replaced.' };
+    }
     value = { ...value, profiles: value.profiles.map((p) => sanitizeProfile(p)) };
   }
   return { ok: true, value };

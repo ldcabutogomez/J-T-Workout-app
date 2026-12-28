@@ -32,10 +32,12 @@ test('active sessions autosave after rapid edits, restore after reload, and rema
   await storage.saveProfile(p2);
   const s1 = createWorkoutSession(p1, getDayPrescription(1, 1, p1), 10);
   const s2 = createWorkoutSession(p2, getDayPrescription(1, 1, p2), 20);
+  const first = { ...s1, updatedTime: 11 };
+  const second = { ...s1, updatedTime: 12 };
   await Promise.all([
-    storage.saveActiveSession({ ...s1, updatedTime: 11 }),
-    storage.saveActiveSession({ ...s1, updatedTime: 12 }),
-    storage.saveActiveSession({ ...s1, updatedTime: 13 }),
+    storage.saveActiveSession(first, null),
+    storage.saveActiveSession(second, first),
+    storage.saveActiveSession({ ...s1, updatedTime: 13 }, second),
     storage.saveActiveSession(s2),
   ]);
   const reloaded = new StorageService('unused-fallback-db', (storage as unknown as { fallbackPrefix: string }).fallbackPrefix);

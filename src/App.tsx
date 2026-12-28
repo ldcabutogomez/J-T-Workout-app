@@ -1,6 +1,11 @@
+import { ScheduleRecovery } from './components/ScheduleRecovery';
+import { type AccessoryChange, updatePlans } from './program/lowerAccessories';
+import { configureAccessory } from './engine/sessionEngine';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CustomWorkoutTemplate, RunSession, UserProfile, WorkoutSession } from './types';
 import { dbService } from './storage/db';
+import { useWorkoutDraft } from './lib/useWorkoutDraft';
+import { DraftSaveError } from './components/DraftSaveError';
 import { getDayPrescription } from './engine/jnt2Engine';
 import {
   chooseBackoffLoad,
@@ -92,8 +97,8 @@ export default function App() {
   const [activityFocus, setActivityFocus] = useState<{ id: string; n: number } | null>(null);
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [lockedId, setLockedId] = useState<string | null>(() => readLock());
-  const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
-  const activeSessionRef = useRef<WorkoutSession | null>(null);
+  const workout = useWorkoutDraft();
+  const { activeSession, latest: activeSessionRef, save: persistActive } = workout;
   const [history, setHistory] = useState<WorkoutSession[]>([]);
   const [runs, setRuns] = useState<RunSession[]>([]);
   const [runLogOpen, setRunLogOpen] = useState(false);
@@ -227,13 +232,12 @@ export default function App() {
   }, [initAttempt]);
 
   useEffect(() => {
+    workout.adopt(null);
+    setHistoryReady(false);
     if (!profile) return;
     let cancelled = false;
-    activeSessionRef.current = null;
-    setActiveSession(null);
     setHistory([]);
     setRuns([]);
-    setHistoryReady(false);
     void (async () => {
       try {
         const [active, records, runRecords] = await Promise.all([
@@ -242,17 +246,16 @@ export default function App() {
           dbService.getRunHistory(profile.id),
         ]);
         if (cancelled) return;
-        activeSessionRef.current = active;
-        setActiveSession(active);
+        workout.adopt(active);
         setHistory(records);
         setRuns(runRecords);
         setHistoryReady(true);
       } catch (error) {
-        if (!cancelled) showBanner((error as Error).message, true);
+        if (!cancelled) setInitError((error as Error).message || 'Could not load the saved workout.');
       }
     })();
     return () => { cancelled = true; };
-  }, [profile?.id]);
+  }, [profile?.id, initAttempt]);
 
   // Partner stats are read-only and rebuilt whenever the Together tab opens or the active history changes.
   useEffect(() => {
@@ -296,7 +299,7 @@ export default function App() {
           setProfiles((items) => items.map((item) => (item.id === me.id ? me : item)));
         }
       }
-      const snapshot = snapshotFromHistory(me, myHistory, now, deviceId, { activeSession: activeSessionRef.current });
+      const snapshot = snapshotFromHistory(me, myHistory, now, deviceId, { activeSession: workout.committed.current });
       await pushSnapshot(cloudConfig, code, snapshot);
       const lastPushed = { volumeLb: snapshot.volumeLb, sessions: snapshot.sessionsCompleted, partial: snapshot.partialSessions ?? 0, weekCount: snapshot.weekly[weekKey(weekStart(now))] ?? 0 };
       setSyncStatus((prev) => ({ ...prev, lastPushAt: now, lastPushed }));
@@ -560,15 +563,15 @@ export default function App() {
     setCoachTick((value) => value + 1);
   };
 
-  const persistActive = async (session: WorkoutSession) => {
-    activeSessionRef.current = session;
-    setActiveSession(session);
-    try {
-      await dbService.saveActiveSession(session);
-    } catch (error) {
-      showBanner(`Autosave failed: ${(error as Error).message}`, true);
-      throw error;
-    }
+  // A swap, variation max or saved order can change both the draft and its defaults.
+  // Commit the pair together so a failed write cannot leave the next workout with different settings.
+  const saveWorkoutUpdate = async (updated: UserProfile, before: WorkoutSession | null, after: WorkoutSession | null) => {
+    if (!profile) return;
+    await workout.transition(async () => {
+      const saved = await workout.write(() => dbService.saveWorkoutUpdate(profile, updated, before, after));
+      workout.adopt(after);
+      setProfiles(items => items.map(item => item.id === saved.id ? saved : item));
+    });
   };
 
   /** Starts the next workout, or a specific one picked from the calendar. */
@@ -586,7 +589,7 @@ export default function App() {
     try {
       const prescription = getDayPrescription(slot.week, slot.day, profile);
       const session = createWorkoutSession(profile, prescription, Date.now(), false, history);
-      await persistActive(session);
+      await persistActive(session, profile);
       showBanner(`Started Week ${slot.week}, Day ${slot.day}.`);
     } catch (error) {
       showBanner((error as Error).message, true);
@@ -598,7 +601,7 @@ export default function App() {
     if (!profile) return;
     if (activeSessionRef.current) { showBanner('Finish or discard your current workout before starting another.', true); return; }
     try {
-      await persistActive(createCustomWorkoutSession(profile, template));
+      await persistActive(createCustomWorkoutSession(profile, template), profile);
       setTab('today');
       showBanner(`Started ${template.name}.`);
     } catch (error) { showBanner((error as Error).message, true); }
@@ -614,6 +617,8 @@ export default function App() {
   ) => {
     const current = activeSessionRef.current;
     if (!current) return;
+    // A second tap can arrive before the first commit removes its Log button.
+    if (current.exercises.find(item => item.slotId === slotId)?.sets.find(item => item.setId === setId)?.completed) return;
     try {
       let updated = logSet(current, slotId, setId, reps, load, rir, Date.now(), amrapDeclined);
       const exercise = updated.exercises.find((item) => item.slotId === slotId);
@@ -697,8 +702,7 @@ export default function App() {
     const updatedProfile = { ...profile, exerciseSwaps: swaps };
     try {
       const current = activeSessionRef.current;
-      if (current) await persistActive(swapExercise(current, slotId, updatedProfile, history));
-      await updateProfile(updatedProfile);
+      await saveWorkoutUpdate(updatedProfile, current, current && swapExercise(current, slotId, updatedProfile, history));
       haptic('select');
       const name = alternativeId ? exerciseNameFor(alternativeId) : undefined;
       showToast(name ? `Swapped to ${name}` : 'Back to the program exercise');
@@ -708,17 +712,32 @@ export default function App() {
   };
 
   // A swapped-in variation's own training max. Nothing is ever copied from the program lift's.
-  const handleSetVariationTm = async (exerciseId: string, block: 1 | 2, value: number | null) => {
+  const handleSetVariationTm = async (slotId: string, exerciseId: string, block: 1 | 2, value: number | null) => {
     if (!profile) return;
     const key = `${exerciseId}:${block}`;
     const maxes = { ...(profile.variationTrainingMaxes ?? {}) };
-    if (value !== null && Number.isFinite(value) && value > 0) maxes[key] = value; else delete maxes[key];
+    if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+      showBanner('Enter a positive training max or leave it blank to clear it.', true);
+      return;
+    }
+    if (value === null) delete maxes[key]; else maxes[key] = value;
     const updatedProfile = { ...profile, variationTrainingMaxes: maxes };
     try {
       const current = activeSessionRef.current;
-      const slot = current?.exercises.find((exercise) => exercise.exerciseId === exerciseId && !exercise.isExtra);
-      if (current && slot && !slot.sets.some((set) => set.completed)) await persistActive(swapExercise(current, slot.slotId, updatedProfile, history));
-      await updateProfile(updatedProfile);
+      let after = current;
+      if (current) {
+        const slot = current.exercises.find(item => item.slotId === slotId);
+        if (!slot?.swappedFrom || slot.exerciseId !== exerciseId || current.settingsSnapshot.unit !== profile.unit) {
+          throw new Error('This exercise or its unit changed. Check the active workout before updating its max.');
+        }
+        // The lifter may have reset future swaps in Program since starting this workout.
+        // Refresh the movement actually being performed without restoring that future preference.
+        const key = swapKey(slotId, slot.swappedFrom.exerciseId);
+        after = swapExercise(current, slotId, {
+          ...updatedProfile, exerciseSwaps: { ...profile.exerciseSwaps, [key]: exerciseId },
+        }, history);
+      }
+      await saveWorkoutUpdate(updatedProfile, current, after);
     } catch (error) {
       showBanner((error as Error).message, true);
     }
@@ -726,11 +745,13 @@ export default function App() {
 
   const handleClearLoads = async (slotId: string) => {
     const current = activeSessionRef.current;
-    if (!current) return;
+    if (!current) return false;
     try {
       await persistActive(clearSuggestedLoads(current, slotId));
+      return true;
     } catch (error) {
       showBanner((error as Error).message, true);
+      return false;
     }
   };
 
@@ -746,6 +767,30 @@ export default function App() {
       return false;
     }
   };
+  const handleCustomize = async (change: AccessoryChange) => {
+    if (!profile || !historyReady) throw new Error('Wait for this lifter’s history to load.');
+    const current = activeSessionRef.current;
+    const slot = current ?? nextSlot;
+    if (!slot || (current && (current.profileId !== profile.id || current.isEditingCompleted || current.workoutKind === 'custom'))) {
+      throw new Error('Open a lower-body workout first.');
+    }
+    const plans = updatePlans(profile.lowerAccessories ?? [], change);
+    let draft = current;
+    if (change.action === 'save') {
+      const initial = current ?? createWorkoutSession(profile, getDayPrescription(slot.week, slot.day, profile), Date.now(), false, history);
+      draft = configureAccessory(initial, change.plan, history);
+    } else if (change.action === 'remove' && current) {
+      draft = removeExtraExercise(current, 'extra-' + change.exerciseId);
+    }
+    await workout.transition(async () => {
+      const saved = await dbService.saveAccessories(profile, change.action === 'save' && change.scope === 'once'
+        || change.action === 'remove' ? profile.lowerAccessories : plans, current, draft);
+      setProfiles(items => items.map(item => item.id === saved.id ? saved : item));
+      workout.adopt(draft);
+      haptic('select');
+    });
+  };
+
   const handleAddExtra = (name: string) => changeExtras((session) => addExtraExercise(session, name, history));
   const handleAddExtraSet = (slotId: string) => { void changeExtras((session) => addExtraSet(session, slotId)); };
   const handleRemoveExtraSet = (slotId: string, setId: string) => { void changeExtras((session) => removeExtraSet(session, slotId, setId)); };
@@ -754,13 +799,13 @@ export default function App() {
   const handleExerciseNote = async (slotId: string, text: string) => {
     const current = activeSessionRef.current;
     if (!current) return;
-    try { await persistActive(setExerciseNote(current, slotId, text)); } catch { /* persistActive already told the person */ }
+    try { await persistActive(setExerciseNote(current, slotId, text)); } catch (error) { showBanner((error as Error).message, true); }
   };
 
   const handleSessionNote = async (text: string) => {
     const current = activeSessionRef.current;
     if (!current) return;
-    try { await persistActive(setSessionNote(current, text)); } catch { /* persistActive already told the person */ }
+    try { await persistActive(setSessionNote(current, text)); } catch (error) { showBanner((error as Error).message, true); }
   };
 
   const handleToggleWarmup = async (slotId: string, stepId: string) => {
@@ -782,7 +827,7 @@ export default function App() {
   const handleToggleWorkoutTimer = async () => {
     const current = activeSessionRef.current;
     if (!current) return;
-    try { await persistActive(toggleWorkoutTimer(current)); } catch { /* persistActive reports the failure */ }
+    try { await persistActive(toggleWorkoutTimer(current)); } catch (error) { showBanner((error as Error).message, true); }
   };
 
   const handleReorderExercise = async (slotId: string, targetSlotId: string) => {
@@ -797,8 +842,9 @@ export default function App() {
     const programOrder = exercises.filter((exercise) => !exercise.isExtra).map((exercise) => exercise.slotId);
     const updatedProfile = { ...profile, exerciseOrder: { ...(profile.exerciseOrder ?? {}), [`W${current.week}D${current.day}`]: programOrder } };
     try {
-      await persistActive({ ...current, exercises, updatedTime: Date.now() });
-      await updateProfile(updatedProfile);
+      const after = { ...current, exercises, updatedTime: Date.now() };
+      if (current.workoutKind === 'custom' || current.isEditingCompleted) await persistActive(after);
+      else await saveWorkoutUpdate(updatedProfile, current, after);
       haptic('select');
     } catch (error) { showBanner((error as Error).message, true); }
   };
@@ -814,11 +860,35 @@ export default function App() {
     }
   };
 
+  // The terminal write already committed. A failed read must never encourage saving a second time.
+  const historyAfterCommit = async (saved: WorkoutSession) => {
+    let rows: WorkoutSession[];
+    try {
+      rows = await dbService.getSessionHistory(saved.profileId, true);
+    } catch {
+      rows = [saved, ...history.filter(row => row.sessionId !== saved.sessionId)]
+        .sort((a, b) => (b.completedTime ?? b.startTime) - (a.completedTime ?? a.startTime));
+      showBanner('Workout saved. Reopen the app to refresh the full history.', true);
+    }
+    setHistory(rows);
+    return rows;
+  };
+
   const finishWorkout = async () => {
-    if (!profile || !activeSessionRef.current) return;
-    let completed = finalizeSession(stopWorkoutTimer(activeSessionRef.current));
-    if (completed.isPartial && !window.confirm('Some prescribed sets are unfinished or a back-off decision is pending. Save this as a partial session and advance once?')) return;
-    const wasEditing = Boolean(activeSessionRef.current.isEditingCompleted);
+    const current = activeSessionRef.current;
+    if (!profile || !current) return;
+    let completed: WorkoutSession;
+    try {
+      completed = finalizeSession(stopWorkoutTimer(current));
+    } catch (error) {
+      showBanner((error as Error).message, true);
+      return;
+    }
+    const wasEditing = Boolean(current.isEditingCompleted);
+    const partialPrompt = wasEditing || current.workoutKind === 'custom'
+      ? 'Some sets are unfinished. Save this partial workout without advancing the program?'
+      : 'Some prescribed sets are unfinished or a back-off decision is pending. Save this as a partial session and advance once?';
+    if (completed.isPartial && !window.confirm(partialPrompt)) return;
     completed.isEditingCompleted = false;
     const celebrate = completed.status === 'completed' && !wasEditing;
     completed.encouragementMessage = generateSessionEncouragement({
@@ -849,12 +919,14 @@ export default function App() {
       if (note) completed.encouragementMessage = note;
     }
     try {
-      const result = await dbService.completeAndAdvance(completed, profile, positionAfter(cycleHistory, completed));
+      const { result, updatedHistory } = await workout.transition(async () => {
+        const saved = await workout.write(() => dbService.completeAndAdvance(completed, profile, positionAfter(cycleHistory, completed), current));
+        const rows = await historyAfterCommit(saved.session);
+        setProfiles(items => items.map(item => item.id === saved.profile.id ? saved.profile : item));
+        workout.adopt(null);
+        return { result: saved, updatedHistory: rows };
+      });
       let savedProfile = result.profile;
-      activeSessionRef.current = null;
-      setActiveSession(null);
-      const updatedHistory = await dbService.getSessionHistory(profile.id, true);
-      setHistory(updatedHistory);
 
       if (!wasEditing && completed.status !== 'skipped') {
         const goal = savedProfile.weeklyGoalSessions ?? 4;
@@ -862,9 +934,14 @@ export default function App() {
         if (celebrate) {
           const unlocked = newlyUnlocked([...evaluateBadges(completed, history, goal), ...levelBadges(levelFor(updatedHistory, savedProfile).level)], savedProfile.unlockedBadges);
           if (unlocked.length) {
-            savedProfile = { ...savedProfile, unlockedBadges: [...(savedProfile.unlockedBadges ?? []), ...unlocked] };
-            await dbService.saveProfile(savedProfile);
-            newBadges = BADGES.filter((badge) => unlocked.some((item) => item.id === badge.id));
+            const rewarded = { ...savedProfile, unlockedBadges: [...(savedProfile.unlockedBadges ?? []), ...unlocked] };
+            try {
+              await dbService.saveProfile(rewarded);
+              savedProfile = rewarded;
+              newBadges = BADGES.filter((badge) => unlocked.some((item) => item.id === badge.id));
+            } catch {
+              showBanner('Workout saved. Badge changes could not be saved.', true);
+            }
           }
         }
         // Tell the partner's phone: a PR beats a badge beats a plain "trained". Fire and forget, and only for finished workouts.
@@ -918,16 +995,22 @@ export default function App() {
   };
 
   const skipSession = async (week?: unknown, day?: unknown) => {
-    if (!profile) return;
+    if (!profile || !historyReady) return;
+    if (activeSessionRef.current) {
+      showBanner('Finish or discard your current workout before skipping another.', true);
+      return;
+    }
     const slot = typeof week === 'number' && typeof day === 'number' ? { week, day } : nextSlot;
     if (!slot) return;
     if (!window.confirm(`Record Week ${slot.week}, Day ${slot.day} as skipped? It will be marked done in the program.`)) return;
     try {
       const skipped = makeSkippedSession(profile, getDayPrescription(slot.week, slot.day, profile));
       skipped.encouragementMessage = generateSessionEncouragement({ tone: profile.tone, history, currentSession: skipped });
-      const result = await dbService.completeAndAdvance(skipped, profile, positionAfter(cycleHistory, skipped));
-      setProfiles((items) => items.map((item) => item.id === result.profile.id ? result.profile : item));
-      setHistory(await dbService.getSessionHistory(profile.id, true));
+      await workout.transition(async () => {
+        const result = await workout.write(() => dbService.completeAndAdvance(skipped, profile, positionAfter(cycleHistory, skipped), null));
+        await historyAfterCommit(result.session);
+        setProfiles((items) => items.map((item) => item.id === result.profile.id ? result.profile : item));
+      });
       showBanner('Skipped workout recorded.');
     } catch (error) {
       showBanner((error as Error).message, true);
@@ -939,9 +1022,11 @@ export default function App() {
     const label = activeSessionRef.current.isEditingCompleted ? 'Discard these history edits?' : 'Discard this unfinished workout?';
     if (!window.confirm(label)) return;
     try {
-      await dbService.clearActiveSession(profile.id);
-      activeSessionRef.current = null;
-      setActiveSession(null);
+      const current = activeSessionRef.current;
+      await workout.transition(async () => {
+        await workout.write(() => dbService.clearActiveSession(profile.id, current));
+        workout.adopt(null);
+      });
       showBanner('Active draft discarded.');
     } catch (error) {
       showBanner((error as Error).message, true);
@@ -949,7 +1034,10 @@ export default function App() {
   };
 
   const editCompletedSession = async (session: WorkoutSession) => {
-    if (activeSessionRef.current && !window.confirm('Replace the current unfinished draft with this historical session?')) return;
+    if (activeSessionRef.current) {
+      showBanner('Finish or discard the current workout before editing history.', true);
+      return;
+    }
     const editing = { ...session, status: 'active' as const, isEditingCompleted: true, updatedTime: Date.now() };
     try {
       await persistActive(editing);
@@ -964,8 +1052,10 @@ export default function App() {
     try {
       await dbService.saveProfile(updated);
       setProfiles((items) => items.map((item) => item.id === updated.id ? updated : item));
+      return true;
     } catch (error) {
       showBanner((error as Error).message, true);
+      return false;
     }
   };
 
@@ -976,14 +1066,14 @@ export default function App() {
       showBanner(result.reason, true);
       return;
     }
-    if (result.schedule !== schedule) await updateProfile({ ...profile, schedule: result.schedule });
+    if (result.schedule !== schedule && !await updateProfile({ ...profile, schedule: result.schedule })) return;
     haptic('select');
     showToast(result.message);
   };
 
   const handleCatchUp = async () => {
     if (!profile || !schedule) return;
-    await updateProfile({ ...profile, schedule: catchUp(schedule, cycleHistory, today) });
+    if (!await updateProfile({ ...profile, schedule: catchUp(schedule, cycleHistory, today) })) return;
     showToast('Plan moved to this week.');
   };
 
@@ -1053,8 +1143,8 @@ export default function App() {
         dbService.getSessionHistory(profile.id, true),
         dbService.getRunHistory(profile.id),
       ]);
-      activeSessionRef.current = active;
-      setActiveSession(active);
+      workout.adopt(active);
+      setHistoryReady(true);
       setHistory(records);
       setRuns(runRecords);
     }
@@ -1078,6 +1168,7 @@ export default function App() {
   };
 
   const switchUser = () => {
+    if (workout.busy.current) return showBanner('Wait for the workout to save before switching lifters.', true);
     const name = profile?.name ?? 'the current user';
     if (!window.confirm(`Switch who uses this phone? ${name}'s partner link on this phone will be removed (their workouts stay saved). You will pick who is using it next.`)) return;
     clearLock();
@@ -1145,24 +1236,32 @@ export default function App() {
     );
   }
 
+  if (profile && !historyReady) return <div className="p-6 text-center text-muted" role="status">Loading saved workouts…</div>;
+
   if (lock?.state === 'choose') return <WhoUsesPhone profiles={profiles} onPick={chooseUser} />;
 
   return (
     <div className="min-h-screen bg-paper text-ink flex flex-col font-sans selection:bg-accent selection:text-on-accent">
       <OfflineIndicator />
-      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession)} paired={Boolean(cloudConfig && pairing.code)} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
+      {workout.failure && <DraftSaveError failure={workout.failure} current={activeSession} onReload={workout.reload} />}
+      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={Boolean(cloudConfig && pairing.code)} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
       <header className="sticky top-0 z-30 bg-surface border-b border-line px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-display font-black text-lg text-accent-ink whitespace-nowrap">J&amp;T 2.0</span>
+          <div className="shrink-0">
+            <span className="font-display font-black text-lg text-accent-ink whitespace-nowrap">J&amp;T 2.0</span>
+            <div role="status" aria-label="Workout save status" className="text-xs font-bold leading-tight text-ink-2">
+              {workout.failure ? 'Unsaved changes' : workout.saving ? 'Saving…' : activeSession ? 'Saved on this device' : null}
+            </div>
+          </div>
           {profile && (
-            <div className="flex items-center gap-1.5 rounded-xl bg-accent py-1 pl-1 pr-3 text-xs font-bold text-on-accent" aria-label={`Signed in as ${profile.name}`}>
+            <div className="flex min-w-0 items-center gap-1.5 rounded-xl bg-accent py-1 pl-1 pr-3 text-xs font-bold text-on-accent" aria-label={`Signed in as ${profile.name}`}>
               <span className="flex rounded-full ring-2 ring-on-accent"><Avatar profile={battery?.active ? { ...profile, flair: BATTERY_FLAIR } : profile} size={22} decorative /></span>
-              {profile.name}
+              <span className="truncate">{profile.name}</span>
             </div>
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <PWAInstallButton activeWorkout={Boolean(activeSession)} />
+          <PWAInstallButton activeWorkout={Boolean(activeSession) || workout.saving} />
           <button onClick={() => setTab('verify')} className="p-2 rounded-xl bg-ok/10 border border-ok/40 text-ok" aria-label="Workbook mapping and engine checks" title="Workbook mapping and engine checks">
             <ShieldCheck className="w-4 h-4" />
           </button>
@@ -1172,15 +1271,16 @@ export default function App() {
       {banner && <div role={banner.error ? 'alert' : 'status'} className={`sticky top-[calc(57px+env(safe-area-inset-top))] z-20 px-4 py-2 text-xs font-bold text-center ${banner.error ? 'bg-bad text-on-accent' : 'bg-ink text-paper'}`}>{banner.text}</div>}
 
       <main key={tab} className={`flex-1 p-3 sm:p-4 pb-[calc(7rem+env(safe-area-inset-bottom))] mx-auto w-full animate-fade-in ${tab === 'progress' ? 'max-w-5xl' : 'max-w-xl'}`}>
-        {tab === 'today' && <TodayTab extras={{ onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onToggleTimer={handleToggleWorkoutTimer} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
+        {tab === 'today' && <TodayTab extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onToggleTimer={handleToggleWorkoutTimer} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
         {tab === 'program' && (
           <div className="space-y-4">
             {schedule && <TrainingCalendar schedule={schedule} profile={profile ?? undefined} history={cycleHistory} runs={runs} today={today} onMove={handleMoveWorkout} onOpenMove={setMoveSlot} onCatchUp={handleCatchUp} />}
-            {profile && <CustomWorkouts profile={profile} activeWorkout={Boolean(activeSession)} onSave={(updated) => void updateProfile(updated)} onStart={(template) => void startCustomWorkout(template)} />}
+            {profile && <CustomWorkouts profile={profile} activeWorkout={Boolean(activeSession) || workout.saving} onSave={(updated) => void updateProfile(updated)} onStart={(template) => void startCustomWorkout(template)} />}
             <ProgramTab profile={profile} onUpdateProfile={updateProfile} />
           </div>
         )}
         {tab === 'progress' && <ProgressTab profile={profile} history={history} runs={runs} onEditSession={editCompletedSession} onDeleteRun={(id) => void handleDeleteRun(id)} onDeleteSession={async (id, demo) => {
+          if (activeSessionRef.current?.sessionId === id) return showBanner('Finish or discard your edits before deleting that workout.', true);
           if (!profile || !window.confirm('Delete this session record? This cannot be undone.')) return;
           try {
             await dbService.deleteSession(id, demo);
@@ -1191,23 +1291,39 @@ export default function App() {
         }} />}
         {tab === 'activity' && <ActivityTab community={community} config={cloudConfig} memberName={profile?.name ?? ''} me={profile ?? undefined} focus={activityFocus} onShareHistory={shareHistory} />}
         {tab === 'together' && <TogetherTab board={leaderboard} youId={paired ? (meId ?? '') : (profile?.id ?? '')} pairing={pairingUi} profiles={profiles} youLevel={myLevel} onTaunt={sendTaunt} />}
-        {tab === 'settings' && <SettingsTab level={myLevel} extra={<>{profile && <NotificationsPanel profile={profile} config={cloudConfig} code={pairing.code} deviceId={deviceId} />}<UpdateCard updateReady={appUpdate.updateReady} checking={appUpdate.checking} onCheck={appUpdate.check} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession)} /></>} profiles={profiles} activeProfileId={profile?.id ?? ''} activeSession={activeSession} onSwitchUser={switchUser} onAddProfile={() => setAddingProfile(true)} onStartNewCycle={activeSession ? undefined : () => setNewCycleOpen(true)} onUpdateProfile={updateProfile} onExportBackup={async () => {
+        {tab === 'settings' && <SettingsTab level={myLevel}
+          recovery={profile && historyReady && (
+            <ScheduleRecovery key={profile.id} profile={profile} active={Boolean(activeSession)} history={history}
+              onSaved={updated => {
+                setToday(todayKey());
+                // Let the normal profile-change effect refresh the paired snapshot after commit.
+                setProfiles(items => items.map(item => item.id === updated.id ? updated : item));
+              }} />
+          )}
+          extra={<>{profile && <NotificationsPanel profile={profile} config={cloudConfig} code={pairing.code} deviceId={deviceId} />}<UpdateCard updateReady={appUpdate.updateReady} checking={appUpdate.checking} onCheck={appUpdate.check} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} /></>} profiles={profiles} activeProfileId={profile?.id ?? ''} activeSession={activeSession} onSwitchUser={switchUser} onAddProfile={() => { if (!workout.busy.current) setAddingProfile(true); }} onStartNewCycle={activeSession || workout.saving ? undefined : () => setNewCycleOpen(true)} onUpdateProfile={updateProfile} onExportBackup={async () => {
+          if (workout.busy.current) return showBanner('Wait for the workout to save before exporting.', true);
           try {
             const outcome = await exportTextFile(`jnt2-backup-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportBackup());
             if (outcome !== 'cancelled') { recordBackup(); setBackupAt(Date.now()); showToast(outcome === 'shared' ? 'Backup shared' : 'Backup saved'); }
           } catch (error) { showBanner((error as Error).message, true); }
         }} onImportBackup={async (json, replace) => {
-          // A replace-all import overwrites what is here, so keep a copy of it first and offer to restore it.
-          if (replace) { try { saveImportSnapshot(await dbService.exportBackup()); } catch { /* the import itself still validates */ } }
-          const result = await dbService.importBackup(json, replace ? 'replace-all' : 'reject-duplicates');
-          if (result.success) await refreshAfterImport();
-          return result;
+          if (workout.busy.current) return { success: false, message: 'Wait for the workout to save before importing.' };
+          return workout.transition(async () => {
+            // A replace-all import overwrites what is here, so keep a copy of it first and offer to restore it.
+            if (replace) { try { saveImportSnapshot(await dbService.exportBackup()); } catch { /* the import itself still validates */ } }
+            const result = await dbService.importBackup(json, replace ? 'replace-all' : 'reject-duplicates');
+            if (result.success) await refreshAfterImport();
+            return result;
+          });
         }} backupInfo={{ persisted, lastBackupAt: backupAt, canRestore: Boolean(loadImportSnapshot()), onRestore: async () => {
+          if (workout.busy.current) return { success: false, message: 'Wait for the workout to save before restoring.' };
           const snapshot = loadImportSnapshot();
           if (!snapshot) return { success: false, message: 'There is no earlier copy to restore.' };
-          const result = await dbService.importBackup(snapshot, 'replace-all');
-          if (result.success) { clearImportSnapshot(); await refreshAfterImport(); }
-          return result;
+          return workout.transition(async () => {
+            const result = await dbService.importBackup(snapshot, 'replace-all');
+            if (result.success) { clearImportSnapshot(); await refreshAfterImport(); }
+            return result;
+          });
         } }} />}
         {tab === 'verify' && <VerificationTab />}
       </main>
@@ -1222,7 +1338,7 @@ export default function App() {
           item={sheetData.item}
           days={sheetData.days}
           today={today}
-          hasActiveWorkout={Boolean(activeSession)}
+          hasActiveWorkout={Boolean(activeSession) || workout.saving}
           onChoose={(date) => { const slot = moveSlot; setMoveSlot(null); void handleMoveWorkout(slot, date); }}
           onStart={() => { const slot = moveSlot; setMoveSlot(null); void startWorkout(slot.week, slot.day).then(() => setTab('today')); }}
           onSkip={() => { const slot = moveSlot; setMoveSlot(null); void skipSession(slot.week, slot.day); }}

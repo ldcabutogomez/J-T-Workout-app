@@ -1,6 +1,7 @@
-import type { WeightUnit, WorkoutSession } from '../types';
+import type { LoggedExercise, WeightUnit, WorkoutSession } from '../types';
+import { historyKey, historyLabel } from './extras';
 import { normalizeWeight } from './jnt2Engine';
-import { computeTotalVolume, countResults, deriveHighlights, loggedDurationMs } from './achievements';
+import { countResults, deriveHighlights, loggedDurationMs, sumSessionVolume, volumeInUnit } from './achievements';
 import { validCompleted, weekStart } from './sessionValidity';
 
 export interface TrendPoint {
@@ -94,7 +95,7 @@ function totalsFor(sessions: WorkoutSession[], history: WorkoutSession[], unit: 
   const durations = sessions.map(loggedDurationMs).filter((duration) => duration > 0);
   return {
     workouts: sessions.length,
-    volume: Math.round(sessions.reduce((sum, session) => sum + normalizeWeight(computeTotalVolume(session), session.settingsSnapshot.unit, unit), 0)),
+    volume: Math.round(sumSessionVolume(sessions, unit)),
     prs: sessions.reduce((sum, session) => sum + countResults(highlights.get(session.sessionId)?.results ?? [], 'all_time_pr'), 0),
     averageDurationMinutes: durations.length ? Math.round(durations.reduce((sum, duration) => sum + duration, 0) / durations.length / 60_000) : null,
     durationCoverage: durations.length,
@@ -141,7 +142,7 @@ export function analyticsVolumeByWeek(history: WorkoutSession[], unit: WeightUni
   const totals = new Map<number, number>();
   for (const session of sessionsInWindow(history, window.start, window.end)) {
     const week = weekStart(finishedAt(session));
-    const volume = normalizeWeight(computeTotalVolume(session), session.settingsSnapshot.unit, unit);
+    const volume = volumeInUnit(session, unit);
     totals.set(week, (totals.get(week) ?? 0) + volume);
   }
   for (const [week, value] of totals) totals.set(week, Math.round(value));
@@ -262,13 +263,13 @@ export const MAX_REPS_FOR_E1RM = 12;
  * Best estimated 1RM per finished workout for one exercise, in `unit`, oldest first. Each workout contributes its
  * strongest completed set, so the line follows how strong you are, not how many sets you did.
  */
-export function e1rmSeries(history: WorkoutSession[], exerciseId: string, unit: WeightUnit): TrendPoint[] {
+export function e1rmSeries(history: WorkoutSession[], movement: string, unit: WeightUnit): TrendPoint[] {
   const points: TrendPoint[] = [];
   for (const session of history) {
     if (!validCompleted(session)) continue;
     let best = 0;
     for (const exercise of session.exercises) {
-      if (exercise.exerciseId !== exerciseId) continue;
+      if (historyKey(exercise) !== movement) continue;
       for (const set of exercise.sets) {
         if (!set.completed || set.actualReps === null || set.load === null) continue;
         if (set.actualReps < 1 || set.actualReps > MAX_REPS_FOR_E1RM) continue;
@@ -291,7 +292,7 @@ export function volumeByWeek(history: WorkoutSession[], unit: WeightUnit, maxWee
   for (const session of history) {
     if (!validCompleted(session)) continue;
     const week = weekStart(session.completedTime ?? session.startTime);
-    const volume = normalizeWeight(computeTotalVolume(session), session.settingsSnapshot.unit, unit);
+    const volume = volumeInUnit(session, unit);
     totals.set(week, (totals.get(week) ?? 0) + volume);
   }
   if (totals.size === 0) return [];
@@ -307,14 +308,17 @@ export function volumeByWeek(history: WorkoutSession[], unit: WeightUnit, maxWee
 }
 
 /** The exercises that have at least one trendable set, with how many points each would have. */
-export function trendableExercises(history: WorkoutSession[], unit: WeightUnit): Array<{ id: string; name: string; points: number }> {
-  const names = new Map<string, string>();
+export function trendableExercises(history: WorkoutSession[], unit: WeightUnit): Array<{ id: string; name: string; points: number; picker?: string }> {
+  const movements = new Map<string, LoggedExercise>();
   for (const session of history) {
     if (!validCompleted(session)) continue;
-    for (const exercise of session.exercises) names.set(exercise.exerciseId, exercise.exerciseName);
+    for (const exercise of session.exercises) movements.set(historyKey(exercise), exercise);
   }
-  return [...names.entries()]
-    .map(([id, name]) => ({ id, name, points: e1rmSeries(history, id, unit).length }))
+  return [...movements.entries()]
+    .map(([id, exercise]) => ({
+      id, name: historyLabel(exercise), points: e1rmSeries(history, id, unit).length,
+      ...(id !== exercise.exerciseId ? { picker: historyLabel(exercise, true) } : {}),
+    }))
     .filter((item) => item.points > 0)
     .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
 }

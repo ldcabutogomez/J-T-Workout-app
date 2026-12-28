@@ -1,6 +1,5 @@
 import type { RunSession, WorkoutSession } from '../types';
-import { deriveHighlights } from './achievements';
-import { normalizeWeight } from './jnt2Engine';
+import { deriveHighlights, volumeInUnit } from './achievements';
 import { programExercises } from './extras';
 import { completedSetCount } from './sessionValidity';
 import { formatRunDistance, formatRunDuration, formatRunPace } from './runs';
@@ -49,7 +48,7 @@ export function workoutActivity(session: WorkoutSession, history: WorkoutSession
     kind: 'workout',
     title: session.workoutKind === 'custom' ? (session.customName ?? 'Custom workout') : (programExercises(session)[0]?.exerciseName ?? `Day ${session.day}`),
     week: session.week, day: session.day, sets,
-    volumeLb: Math.round(normalizeWeight(derived?.totalVolume ?? 0, session.settingsSnapshot.unit, 'lb')),
+    volumeLb: derived ? Math.round(volumeInUnit(session, 'lb')) : 0,
     minutes: minutes !== null && minutes <= MAX_MINUTES ? minutes : null,
     prs, partial: session.isPartial, ...(session.workoutKind === 'custom' ? { custom: true } : {}),
     ...(muscles ? { muscles } : {}),

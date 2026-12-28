@@ -170,13 +170,16 @@ export interface RepLoadPoint {
 }
 
 /** A visual strength profile: each point is an actually recorded best load for that achieved rep count. */
-export function RepLoadChart({ points, unit, title }: { points: RepLoadPoint[]; unit: string; title: string }) {
+export function RepLoadChart({ points, unit, title, fitReps = false }: { points: RepLoadPoint[]; unit: string; title: string; fitReps?: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   if (!points.length) return <EmptyChart label="Record a completed top set and your rep-strength profile will grow here." kind="points" />;
   const sorted = [...points].sort((a, b) => a.reps - b.reps);
   const [lo, hi] = yRange(sorted.map((point) => point.load), false);
   const plotWidth = W - PAD.left - PAD.right;
-  const x = (reps: number) => PAD.left + ((reps - 1) / 9) * plotWidth;
+  // Optional accessories can be well above the 1–10 RM program scale.
+  const maxReps = fitReps ? Math.max(10, sorted[sorted.length - 1].reps) : 10;
+  const ticks = Array.from({ length: 10 }, (_, index) => 1 + Math.round((maxReps - 1) * index / 9));
+  const x = (reps: number) => PAD.left + ((reps - 1) / (maxReps - 1)) * plotWidth;
   const y = (load: number) => PAD.top + PLOT_H - ((load - lo) / (hi - lo)) * PLOT_H;
   const active = selected === null ? null : sorted[selected];
   const path = sorted.map((point, index) => `${index === 0 ? 'M' : 'L'}${x(point.reps)},${y(point.load)}`).join(' ');
@@ -188,7 +191,7 @@ export function RepLoadChart({ points, unit, title }: { points: RepLoadPoint[]; 
             const yy = y(tick);
             return <g key={tick}><line x1={PAD.left} x2={W - PAD.right} y1={yy} y2={yy} stroke="var(--color-line)" strokeDasharray="3 4" /><text x={PAD.left - 7} y={yy + 3} textAnchor="end" fontSize="9" fontWeight="600" fill="var(--color-muted)">{compact(tick)}</text></g>;
           })}
-          {Array.from({ length: 10 }, (_, index) => index + 1).map((reps) => <text key={reps} x={x(reps)} y={H - 13} textAnchor="middle" fontSize="9" fontWeight="600" fill="var(--color-muted)">{reps}</text>)}
+          {ticks.map((reps) => <text key={reps} x={x(reps)} y={H - 13} textAnchor="middle" fontSize="9" fontWeight="600" fill="var(--color-muted)">{reps}</text>)}
           <path d={path} fill="none" stroke="var(--color-gold-ink)" strokeWidth="2.5" strokeDasharray="5 4" strokeLinejoin="round" />
           {sorted.map((point, index) => (
             <g key={point.reps}>

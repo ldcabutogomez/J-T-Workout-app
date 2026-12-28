@@ -1,5 +1,6 @@
 import type { ExerciseSlotPrescription, LoadBasis, ProgramSetPrescription, SlotStatus, SwappedFrom, SwapReview, TierType } from '../types';
 import { slug } from '../lib/slug';
+import { canonicalExtraId } from './extraCatalog';
 import { EXERCISE_MUSCLES } from '../engine/muscles';
 import { EXERCISE_CATALOG, type ExerciseCatalogEntry, type ExerciseStimulus } from './exerciseCatalog';
 
@@ -213,6 +214,7 @@ export interface SwapAlternative {
 
 /** The minimal slot shape shared by prescriptions and logged exercises. */
 export interface SwappableSlot {
+  isExtra?: true;
   slotId: string;
   tier: TierType;
   status: SlotStatus;
@@ -228,6 +230,7 @@ export interface SwappableSlot {
 export interface SwapOptions {
   group: SwapGroup;
   original: SwappedFrom;
+  originalDisabledReason?: string;
   /** Alternative id currently applied, or '' for the program default. */
   selectedId: string;
   alternatives: SwapAlternative[];
@@ -252,10 +255,10 @@ export const isSwapSupported = (originalId: string, replacementId: string): bool
   rulesFor(originalId).some((rule) => rule.replacement === replacementId);
 
 const isEligibleSlot = (slot: SwappableSlot): boolean => {
-  return slot.status === 'work' || slot.status === 'test';
+  return !slot.isExtra && (slot.status === 'work' || slot.status === 'test');
 };
 
-const repTargetOf = (slot: SwappableSlot): number | null => slot.repTarget ?? slot.targetRM ?? null;
+const repTargetOf = (slot: SwappableSlot): number | null => slot.swappedFrom?.repTarget ?? slot.repTarget ?? slot.targetRM ?? null;
 
 /** The rep target a non-T1 slot gets under a rule, or null when its own target already fits. */
 function rescaledTarget(tier: TierType, target: number | null, rule: SwapRule): number | null {
@@ -268,41 +271,48 @@ const needsMainLift = (slot: SwappableSlot): boolean => slot.tier === 'T1'
   || (slot.tier === 'T2a' && slot.loadBasis?.kind === 'training_max');
 
 /** Similar intensity allows at most a four-rep move to the replacement's supported range. */
-function incompatibility(slot: SwappableSlot, rule: SwapRule): string | undefined {
+function incompatibility(slot: SwappableSlot, rule: SwapRule): Pick<SwapReview, 'reason' | 'detail'> | undefined {
   const replacement = EXERCISE_CATALOG[rule.replacement];
-  if (!replacement) return 'This exercise is not in the app catalog.';
-  if (needsMainLift(slot) && !replacement.mainLift) return 'This slot requires a main-lift variation.';
-  if (slot.status === 'test' && !replacement.testEligible) return 'This exercise is not used for a 1RM test.';
+  if (!replacement) return { reason: 'ineligible', detail: 'This exercise is not in the app catalog.' };
+  if (needsMainLift(slot) && !replacement.mainLift) return { reason: 'ineligible', detail: 'This slot requires a main-lift variation.' };
+  if (slot.status === 'test' && !replacement.testEligible) return { reason: 'ineligible', detail: 'This exercise is not used for a 1RM test.' };
   const target = repTargetOf(slot);
   const next = rescaledTarget(slot.tier, target, rule);
   if (target !== null && next !== null && Math.abs(next - target) > 4) {
-    return `${exerciseNameFor(rule.replacement)} uses ${rule.reps?.min}-${rule.reps?.max} reps, too far from this ${target}-rep slot.`;
+    return { reason: 'reps', detail: `${exerciseNameFor(rule.replacement)} uses ${rule.reps?.min}-${rule.reps?.max} reps, too far from this ${target}-rep slot.` };
   }
   return undefined;
 }
 
-/** Why a rule cannot be applied to this slot right now, or undefined when it can. */
-function blockedReason(slot: SwappableSlot, rule: SwapRule, finalIdsOnDay: string[]): { reason: SwapReview['reason']; detail: string } | undefined {
-  const incompatible = incompatibility(slot, rule);
-  if (incompatible) return { reason: 'reps', detail: incompatible };
-  if (finalIdsOnDay.includes(rule.replacement)) {
-    return { reason: 'duplicate', detail: `${exerciseNameFor(rule.replacement)} is already in this workout.` };
-  }
-  return undefined;
+type Sibling = SwappableSlot | string;
+
+function occupies(other: Sibling, id: string): boolean {
+  if (typeof other === 'string') return canonicalExtraId(other) === id;
+  return (other.status === 'work' || other.status === 'test')
+    && (canonicalExtraId(other.exerciseId) === id || canonicalExtraId(other.exerciseName) === id);
+}
+
+/** Only two original program slots may repeat a movement, such as the two Day 3 squats. */
+export function swapConflict(id: string, siblings: Sibling[], reverting = false): string | undefined {
+  const clash = siblings.some(other => {
+    if (reverting && typeof other !== 'string' && !other.isExtra && !other.swappedFrom && other.exerciseId === id) return false;
+    return occupies(other, id);
+  });
+  return clash ? `${exerciseNameFor(id)} is already in this workout.` : undefined;
 }
 
 function schemeSummaryFor(slot: SwappableSlot, rule: SwapRule): string | undefined {
   if (rule.scheme) return rule.scheme.summary;
   const target = repTargetOf(slot);
   const next = rescaledTarget(slot.tier, target, rule);
-  return next === null ? undefined : `Reps rescaled from ${target} to ${next} for ${exerciseNameFor(rule.replacement)}, same 4-set effort`;
+  return next === null ? undefined : `Reps rescaled from ${target} to ${next} for ${exerciseNameFor(rule.replacement)}, set count unchanged`;
 }
 
 /**
- * `finalIdsOnDay` are the exercises the day's other slots end up with after every stored swap is applied, so the
+ * `siblings` are the exercises the day's other slots end up with after every stored swap is applied, so the
  * picker and the prescription engine agree on what counts as a repeat. The selected alternative always stays.
  */
-export function getSwapOptions(slot: SwappableSlot, finalIdsOnDay: string[] = []): SwapOptions | null {
+export function getSwapOptions(slot: SwappableSlot, siblings: Sibling[] = []): SwapOptions | null {
   if (!isEligibleSlot(slot)) return null;
   const original = slot.swappedFrom ?? { exerciseId: slot.exerciseId, exerciseName: slot.exerciseName };
   const isT1 = slot.tier === 'T1';
@@ -312,9 +322,10 @@ export function getSwapOptions(slot: SwappableSlot, finalIdsOnDay: string[] = []
   return {
     group,
     original,
+    originalDisabledReason: slot.swappedFrom ? swapConflict(original.exerciseId, siblings, true) : undefined,
     selectedId: slot.swappedFrom ? slot.exerciseId : '',
     alternatives: rules.map((rule): SwapAlternative => {
-      const blocked = rule.replacement === slot.exerciseId ? undefined : blockedReason(slot, rule, finalIdsOnDay);
+      const blocked = rule.replacement === slot.exerciseId ? undefined : swapConflict(rule.replacement, siblings);
       return {
         id: rule.replacement,
         name: exerciseNameFor(rule.replacement),
@@ -323,7 +334,7 @@ export function getSwapOptions(slot: SwappableSlot, finalIdsOnDay: string[] = []
         ...(rule.note ? { note: rule.note } : {}),
         ...(rule.reps ? { reps: rule.reps } : {}),
         ...(schemeSummaryFor(slot, rule) ? { schemeSummary: schemeSummaryFor(slot, rule) } : {}),
-        ...(blocked ? { disabledReason: blocked.detail } : {}),
+        ...(blocked ? { disabledReason: blocked } : {}),
       };
     }),
   };
@@ -401,7 +412,7 @@ function applyRule(slot: ExerciseSlotPrescription, rule: SwapRule, original: Swa
     } : {}),
     exerciseId: rule.replacement,
     exerciseName: name,
-    swappedFrom: original,
+    swappedFrom: nextTarget !== null && slot.repTarget !== null ? { ...original, repTarget: slot.repTarget } : original,
     ...(slot.loadBasis ? { loadBasis: variate(slot.loadBasis) } : {}),
     prescribedSets,
     notes: `${nextTarget === null ? slot.notes ?? '' : (slot.notes ?? '').replace(/Initial \d+RM/, `Initial ${nextTarget}RM`)}${hint}${note}${nextTarget === null ? '' : ` Reps rescaled from ${slot.repTarget} to ${nextTarget} to fit ${name}.`}`.trim() || undefined,
@@ -419,8 +430,7 @@ export function resolveDaySwaps(
   skip: (slot: ExerciseSlotPrescription) => boolean = () => false,
 ): ExerciseSlotPrescription[] {
   if (!swaps || Object.keys(swaps).length === 0) return slots;
-  const live = (slot: ExerciseSlotPrescription) => slot.status === 'work' || slot.status === 'test';
-  const final = slots.map((slot) => slot.exerciseId);
+  const final: Sibling[] = [...slots];
   const chosen: Array<{ rule: SwapRule; original: SwappedFrom } | { review: SwapReview } | null> = slots.map(() => null);
 
   slots.forEach((slot, index) => {
@@ -431,23 +441,30 @@ export function resolveDaySwaps(
     const storedName = exerciseNameFor(stored);
     const flag = (reason: SwapReview['reason'], detail: string) => { chosen[index] = { review: { storedId: stored, storedName, reason, detail } }; };
     if (!rule) { flag('ineligible', `${storedName} is no longer offered as a replacement for ${slot.exerciseName}.`); return; }
-    const blocked = blockedReason(slot, rule, []);
+    const blocked = incompatibility(slot, rule);
     if (blocked) { flag(blocked.reason, blocked.detail); return; }
     chosen[index] = { rule, original };
     final[index] = rule.replacement;
   });
 
-  // Settle collisions in slot order, against everyone else's current final exercise.
-  slots.forEach((slot, index) => {
-    const pick = chosen[index];
-    if (!pick || !('rule' in pick)) return;
-    // Earlier slots win. A later slot that only wants the same swap will be settled on its own turn.
-    const clash = slots.some((other, j) => j !== index && live(other) && final[j] === pick.rule.replacement
-      && !(j > index && chosen[j] !== null && 'rule' in (chosen[j] as object)));
-    if (!clash) return;
-    final[index] = slot.exerciseId;
-    chosen[index] = { review: { storedId: pick.rule.replacement, storedName: exerciseNameFor(pick.rule.replacement), reason: 'duplicate', detail: `${exerciseNameFor(pick.rule.replacement)} is already in this workout.` } };
-  });
+  // A fallback can occupy a movement an earlier swap relied on being free. Each
+  // change permanently withdraws one choice, so even long chains terminate.
+  let changed: boolean;
+  do {
+    changed = false;
+    slots.forEach((slot, index) => {
+      const pick = chosen[index];
+      if (!pick || !('rule' in pick)) return;
+      // Program slots take precedence. Between swaps, the earlier slot wins.
+      const others = final.filter((other, j) => j !== index && (typeof other !== 'string' || j < index));
+      const storedId = pick.rule.replacement;
+      const detail = swapConflict(storedId, others);
+      if (!detail) return;
+      final[index] = slot;
+      chosen[index] = { review: { storedId, storedName: exerciseNameFor(storedId), reason: 'duplicate', detail } };
+      changed = true;
+    });
+  } while (changed);
 
   return slots.map((slot, index) => {
     const pick = chosen[index];

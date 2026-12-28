@@ -58,8 +58,8 @@ export function MoveSheet({ item, days, today, hasActiveWorkout, onChoose, onSta
 
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button type="button" onClick={onStart} disabled={hasActiveWorkout} className="btn-primary col-span-2">Start now</button>
-          {hasActiveWorkout && <p className="col-span-2 text-xs text-muted">Finish or discard your current workout before starting another.</p>}
-          <button type="button" onClick={onSkip} className="btn-secondary">Skip workout</button>
+          {hasActiveWorkout && <p className="col-span-2 text-xs text-muted">Finish or discard your current workout before starting or skipping another.</p>}
+          <button type="button" onClick={onSkip} disabled={hasActiveWorkout} className="btn-secondary disabled:opacity-50">Skip workout</button>
           <button type="button" onClick={onClose} className="btn-secondary">Close</button>
         </div>
       </div>

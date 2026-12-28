@@ -2,6 +2,7 @@ import type { CustomWorkoutTemplate, LoggedExercise, LoggedSet, UserProfile, Wor
 import { getDayPrescription } from './jnt2Engine';
 import { loadNotationFor } from '../program/loadNotation';
 import { stampFor } from './cycles';
+import { EXTRA_SLOT_PREFIX, EXTRA_TIER } from './extras';
 
 const copy = <T,>(value: T): T => typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value)) as T;
 
@@ -11,6 +12,7 @@ export function newCustomTemplate(now = Date.now()): CustomWorkoutTemplate {
 
 export function createCustomWorkoutSession(profile: UserProfile, template: CustomWorkoutTemplate, now = Date.now()): WorkoutSession {
   if (!template.exercises.length) throw new Error('Add at least one exercise before starting this custom workout.');
+  if (template.exercises.some((exercise) => !exercise.sets.length)) throw new Error('Add at least one set to each custom exercise.');
   const exercises: LoggedExercise[] = template.exercises.map((exercise, exerciseIndex) => {
     const sets: LoggedSet[] = exercise.sets.flatMap((set, setIndex) => {
       const count = set.mode === 'drop' ? Math.max(2, Math.min(5, set.stages ?? 2)) : 1;
@@ -29,10 +31,11 @@ export function createCustomWorkoutSession(profile: UserProfile, template: Custo
     });
     return {
       isExtra: true,
-      slotId: `custom-${exerciseIndex}-${exercise.id}`,
+      // Template rows are user-added slots, so keep the same storage invariant as ad hoc extras.
+      slotId: `${EXTRA_SLOT_PREFIX}custom-${exerciseIndex}-${exercise.id}`,
       exerciseId: exercise.exerciseId,
       exerciseName: exercise.name,
-      tier: 'T3d',
+      tier: EXTRA_TIER,
       status: 'work',
       sourceRefs: [],
       loadNotation: loadNotationFor(exercise.exerciseId, exercise.name),

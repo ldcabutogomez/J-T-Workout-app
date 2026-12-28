@@ -1,13 +1,14 @@
-import { findTopSet } from '../engine/extras';
+import { isLowerAccessory } from '../program/extraCatalog';
+import { findTopSet, historyKey, historyLabel } from '../engine/extras';
 import React, { useState } from 'react';
 import type { RunSession, UserProfile, WorkoutSession } from '../types';
 import { normalizeWeight } from '../engine/jnt2Engine';
-import { BADGES, computeStreak, countResults, deriveHighlights, loggedDurationMs } from '../engine/achievements';
+import { BADGES, computeStreak, countResults, deriveHighlights, loggedDurationMs, volumeInUnit } from '../engine/achievements';
 import { validCompleted } from '../engine/encouragement';
 import { ProgressRing } from './ProgressRing';
 import { BadgeIcon } from './BadgeIcon';
 import { StreakLabel } from './StreakLabel';
-import { fmtCount } from '../engine/sessionValidity';
+import { countsTowardStats, fmtCount } from '../engine/sessionValidity';
 import { AnalyticsDashboard } from './AnalyticsDashboard';
 import { RepLoadChart, type RepLoadPoint } from './charts/Charts';
 import { levelFor } from '../engine/xp';
@@ -32,31 +33,37 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
   const [showAllHistory, setShowAllHistory] = useState(false);
   if (!profile) return null;
 
-  const valid = history.filter(validCompleted);
-  const exerciseOptions = (() => {
-    const names = new Map<string, string>();
-    valid.forEach((session) => session.exercises.forEach((exercise) => names.set(exercise.exerciseId, exercise.exerciseName)));
-    return [...names.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-  })();
-  const activeExercise = selectedExercise || exerciseOptions[0]?.id || '';
+  const counted = history.filter(countsTowardStats);
+  // A partial workout still records any completed optional sets. Keep the existing completed-only
+  // rule for programmed lifts. Each equipment convention gets a separate series.
+  const recorded = counted.flatMap((session) => session.exercises
+    .filter((exercise) => validCompleted(session) || (exercise.isExtra && isLowerAccessory(exercise.exerciseId)))
+    .map((exercise) => ({ session, exercise, id: historyKey(exercise) })));
+  const options = new Map(recorded.map(({ id, exercise }) => [id, exercise]));
+  const exerciseOptions = [...options].map(([id, exercise]) => ({ id, name: historyLabel(exercise, true) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const activeExercise = options.has(selectedExercise) ? selectedExercise : exerciseOptions[0]?.id ?? '';
+  const selected = options.get(activeExercise);
+  const lower = selected && isLowerAccessory(selected.exerciseId);
 
   const records = (() => {
-    const result = new Map<number, { load: number; week: number; date: number; name: string }>();
-    valid.forEach((session) => session.exercises.filter((exercise) => exercise.exerciseId === activeExercise).forEach((exercise) => {
+    const result = new Map<number, { load: number; week: number; date: number }>();
+    recorded.filter((item) => item.id === activeExercise).forEach(({ session, exercise }) => {
       const set = findTopSet(exercise, (item) => item.completed && item.actualReps !== null && item.load !== null);
       if (!set || set.actualReps === null || set.load === null) return;
       const load = normalizeWeight(set.load, set.unit, profile.unit);
       const prior = result.get(set.actualReps);
-      if (!prior || load > prior.load) result.set(set.actualReps, { load, week: session.week, date: session.completedTime ?? session.startTime, name: exercise.exerciseName });
-    }));
+      if (!prior || load > prior.load) result.set(set.actualReps, { load, week: session.week, date: session.completedTime ?? session.startTime });
+    });
     return result;
   })();
 
   const streak = computeStreak(history, profile.weeklyGoalSessions ?? 4);
   const unlocked = new Map((profile.unlockedBadges ?? []).map((badge) => [badge.id, badge.unlockedAt]));
   const derived = deriveHighlights(history);
-  const lifetimeVolume = valid.reduce((sum, session) => sum + (derived.get(session.sessionId)?.totalVolume ?? 0), 0);
-  const maxSessionVolume = Math.max(1, ...history.map((session) => normalizeWeight(derived.get(session.sessionId)?.totalVolume ?? 0, session.settingsSnapshot.unit, profile.unit)));
+  const sessionVolumes = new Map(counted.map(session => [session.sessionId, volumeInUnit(session, profile.unit)]));
+  const lifetimeVolume = Math.round(counted.filter(validCompleted).reduce((sum, session) => sum + (sessionVolumes.get(session.sessionId) ?? 0), 0));
+  const maxSessionVolume = Math.max(1, ...sessionVolumes.values());
   const level = levelFor(history, profile);
   const cycles = [...new Set(history.map(cycleOf))].sort((a, b) => cycleNumber(a) - cycleNumber(b));
   const earnedCount = BADGES.filter((badge) => unlocked.has(badge.id)).length;
@@ -105,8 +112,11 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
 
       <section className="card p-5 space-y-3">
         <div className="flex gap-2 items-center"><Trophy className="w-5 h-5 text-gold-ink" /><div><p className="eyebrow">Rep strength</p><h2 className="text-xl font-black">Strength profile</h2></div></div>
-        {exerciseOptions.length ? <select value={activeExercise} onChange={(event) => setSelectedExercise(event.target.value)} className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold">{exerciseOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select> : <p className="text-xs text-muted">No comparable top sets recorded yet.</p>}
+        {exerciseOptions.length ? <select aria-label="Strength profile exercise" value={activeExercise} onChange={(event) => setSelectedExercise(event.target.value)} className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold">{exerciseOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select> : <p className="text-xs text-muted">No comparable top sets recorded yet.</p>}
+        {lower && <p className="text-xs text-muted">{historyLabel(selected)}. Includes optional top sets from partial workouts.</p>}
         <RepLoadChart
+          key={activeExercise}
+          fitReps={lower}
           title={`${exerciseOptions.find((item) => item.id === activeExercise)?.name ?? 'Exercise'} rep-strength profile`}
           unit={profile.unit}
           points={[...records.entries()].map(([reps, record]) => ({ reps, load: Number(record.load.toFixed(2)), at: record.date, week: record.week } satisfies RepLoadPoint))}
@@ -128,7 +138,7 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
           const prCount = countResults(derived.get(session.sessionId)?.results ?? [], 'all_time_pr');
           const setCount = session.exercises.reduce((sum, exercise) => sum + exercise.sets.filter((set) => set.completed).length, 0);
           const volume = derived.get(session.sessionId)?.totalVolume ?? 0;
-          const normalizedVolume = normalizeWeight(volume, session.settingsSnapshot.unit, profile.unit);
+          const normalizedVolume = sessionVolumes.get(session.sessionId) ?? 0;
           return <div key={session.sessionId} className="relative pl-6">
             <span aria-hidden className={`absolute left-0 top-5 h-3.5 w-3.5 rounded-full border-2 border-surface ${prCount > 0 ? 'bg-gold ring-2 ring-gold/25' : session.status === 'completed' ? 'bg-ok' : session.status === 'partial' ? 'bg-accent' : 'bg-muted'}`} />
             {index < visibleHistory.length - 1 && <span aria-hidden className="absolute bottom-[-0.75rem] left-[6px] top-8 w-px bg-line" />}
@@ -137,7 +147,7 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
             {open && <div className="border-t border-line mt-2 pt-3 space-y-2">
               {session.note && <p className="whitespace-pre-wrap rounded-xl bg-sunk p-2 text-xs text-ink-2"><strong>Workout note:</strong> {session.note}</p>}
               {session.encouragementMessage && <p className="text-xs text-accent-ink bg-accent/10 rounded-xl p-2">{session.encouragementMessage}</p>}
-              {session.exercises.filter((exercise) => exercise.sets.some((set) => set.completed)).map((exercise) => <div key={exercise.slotId} className="bg-surface rounded-xl p-2"><strong className="text-xs">{exercise.isExtra ? 'Extra' : exercise.tier} · {exercise.exerciseName}</strong>{exercise.userNote && <p className="mt-1 whitespace-pre-wrap text-xs italic text-ink-2">{exercise.userNote}</p>}{exercise.swappedFrom && <span className="ml-1 text-xs text-muted">(swapped from {exercise.swappedFrom.exerciseName})</span>}<div className="flex flex-wrap gap-1 mt-1">{exercise.sets.filter((set) => set.completed).map((set) => <span key={set.setId} className="text-xs font-mono bg-paper border border-line rounded px-1.5 py-0.5">{set.actualReps}r @ {set.load}{set.unit}</span>)}</div></div>)}
+              {session.exercises.filter((exercise) => exercise.sets.some((set) => set.completed)).map((exercise) => <div key={exercise.slotId} className="bg-surface rounded-xl p-2"><strong className="text-xs">{exercise.isExtra ? 'Extra' : exercise.tier} · {historyLabel(exercise)}</strong>{exercise.userNote && <p className="mt-1 whitespace-pre-wrap text-xs italic text-ink-2">{exercise.userNote}</p>}{exercise.swappedFrom && <span className="ml-1 text-xs text-muted">(swapped from {exercise.swappedFrom.exerciseName})</span>}<div className="flex flex-wrap gap-1 mt-1">{exercise.sets.filter((set) => set.completed).map((set) => <span key={set.setId} className="text-xs font-mono bg-paper border border-line rounded px-1.5 py-0.5">{set.actualReps}r @ {set.load}{set.unit}</span>)}</div></div>)}
               <div className="flex justify-end gap-2 pt-2">{!session.isDemo && <button onClick={() => onEditSession(session)} className="px-3 py-2 rounded-xl bg-sunk text-xs font-bold">Edit without advancing</button>}<button onClick={() => onDeleteSession(session.sessionId, session.isDemo)} className="px-3 py-2 rounded-xl text-bad text-xs font-bold"><Trash2 className="inline w-3 h-3 mr-1" />Delete</button></div>
             </div>}
           </article></div>;

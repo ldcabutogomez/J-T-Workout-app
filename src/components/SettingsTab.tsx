@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { EncouragementTone, Gender, UserProfile, WeightUnit, WorkoutSession } from '../types';
+import { exerciseNameFor } from '../program/swapOptions';
 import { convertProfileUnit } from '../engine/jnt2Engine';
 import { Download, Upload, Users } from 'lucide-react';
 import { canVibrate, feedback, haptic } from '../lib/feedback';
@@ -20,6 +21,7 @@ interface SettingsTabProps {
   onAddProfile?: () => void;
   /** Opens the new-cycle flow. Undefined while a workout is in progress. */
   onStartNewCycle?: () => void;
+  recovery?: React.ReactNode;
   onUpdateProfile: (profile: UserProfile) => void;
   onExportBackup: () => void;
   onImportBackup: (json: string, replace: boolean) => Promise<{ success: boolean; message: string }>;
@@ -36,7 +38,7 @@ interface SettingsTabProps {
   };
 }
 
-export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitchUser, onAddProfile, onStartNewCycle, onUpdateProfile, onExportBackup, onImportBackup, level = 1, extra, backupInfo }: SettingsTabProps) {
+export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitchUser, onAddProfile, onStartNewCycle, recovery, onUpdateProfile, onExportBackup, onImportBackup, level = 1, extra, backupInfo }: SettingsTabProps) {
   const profile = profiles.find((item) => item.id === activeProfileId) ?? profiles[0];
   const inputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
@@ -67,6 +69,8 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
     }
   };
 
+  const nextUnit = profile.unit === 'lb' ? 'kg' : 'lb';
+  const converted = convertProfileUnit(profile, nextUnit);
   const setUnit = (unit: WeightUnit) => {
     if (activeSession) {
       setStatus({ text: 'Finish or discard the active session before changing units. Its saved prescription must keep one consistent unit.', error: true });
@@ -88,6 +92,7 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
         </div>
         <p className="text-xs text-muted">Your workouts, theme and partner link stay with you. Lending the phone to someone else? Switch who uses it.</p>
         <button type="button" onClick={onSwitchUser} className="btn-secondary min-h-11 text-sm">Switch who uses this phone</button>
+        {recovery}
         {onStartNewCycle && <button type="button" onClick={() => { if (window.confirm(profile.cycleCompleted ? 'Start the next cycle?' : 'Start a new cycle now? The current one is closed where it stands. Nothing is deleted.')) onStartNewCycle(); }} className="btn-secondary min-h-11 text-sm">Start a new cycle</button>}
         {onAddProfile && <button type="button" onClick={onAddProfile} className="btn-secondary min-h-11 text-sm">Add another lifter</button>}
       </section>
@@ -123,6 +128,21 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
         </div>
         <label className="block text-xs uppercase font-bold text-muted">Encouragement tone<select value={profile.tone} onChange={(event) => onUpdateProfile({ ...profile, tone: event.target.value as EncouragementTone })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink"><option value="minimal">Minimal</option><option value="warm">Warm</option><option value="playful">Playful</option><option value="off">Off</option></select></label>
         <p className="text-xs text-muted">Changing units converts future profile TMs. Historical sets retain their recorded unit and are normalized only for comparisons.</p>
+        {!activeSession && <details className="text-xs text-ink-2">
+          <summary className="cursor-pointer font-bold">Preview conversion to {nextUnit}</summary>
+          <p className="mt-2">The increment will be {converted.equipmentIncrement} {nextUnit} and the bar will be {converted.barbellWeight} {nextUnit}. Rounding can change a max if you switch back.</p>
+          {([1, 2] as const).map(block => {
+            const key = block === 1 ? 'trainingMaxes' : 'block2ConfirmedTMs';
+            return Object.entries(profile[key] ?? {}).map(([lift, value]) => (
+              <p key={key + lift} className="mt-1">Block {block} {lift.replace('_', ' ')} · {value} {profile.unit} → {converted[key]?.[lift as keyof typeof profile.trainingMaxes]} {nextUnit}</p>
+            ));
+          })}
+          {Object.entries(profile.variationTrainingMaxes ?? {}).map(([key, value]) => {
+            const [id, block] = key.split(':');
+            const after = converted.variationTrainingMaxes?.[key];
+            return <p key={key} className="mt-1">Block {block} {exerciseNameFor(id)} variation · {value} {profile.unit} → {after ? `${after} ${nextUnit}` : 'set again'}</p>;
+          })}
+        </details>}
       </section>
 
       <section className="card p-5 space-y-3">

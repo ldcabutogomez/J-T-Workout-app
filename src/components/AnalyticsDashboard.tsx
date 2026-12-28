@@ -176,7 +176,8 @@ export function AnalyticsDashboard({ profile, history }: { profile: UserProfile;
   const insights = useMemo(() => analyticsInsights(history, profile.unit, profile.weeklyGoalSessions ?? 4, range, now), [history, profile.unit, profile.weeklyGoalSessions, range, now]);
   const options = useMemo(() => trendableExercises(history, profile.unit), [history, profile.unit]);
   const activeId = options.some((item) => item.id === exerciseId) ? exerciseId : options[0]?.id ?? '';
-  const activeName = options.find((item) => item.id === activeId)?.name ?? 'Strength';
+  const active = options.find((item) => item.id === activeId);
+  const activeName = active?.name ?? 'Strength';
   const strength = useMemo(() => activeId ? seriesInRange(e1rmSeries(history, activeId, profile.unit), history, range, now) : [], [history, activeId, profile.unit, range, now]);
   const volume = useMemo(() => analyticsVolumeByWeek(history, profile.unit, range, now), [history, profile.unit, range, now]);
   const prs = useMemo(() => prsByWeek(history, range, now), [history, range, now]);
@@ -210,8 +211,9 @@ export function AnalyticsDashboard({ profile, history }: { profile: UserProfile;
                 {strengthDelta !== null && strength.length >= 2 && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-black ${strengthDelta > 0 ? 'bg-ok/10 text-ok' : strengthDelta < 0 ? 'bg-sunk text-muted' : 'bg-sunk text-ink-2'}`}>{strengthDelta > 0 ? <TrendingUp className="h-3.5 w-3.5" aria-hidden /> : strengthDelta < 0 ? <TrendingDown className="h-3.5 w-3.5" aria-hidden /> : <Minus className="h-3.5 w-3.5" aria-hidden />}{strengthDelta > 0 ? '+' : ''}{strengthDelta} {profile.unit}{strengthPct !== null ? ` · ${strengthPct > 0 ? '+' : ''}${strengthPct}%` : ''}</span>}
               </div>
             </div>
-            {options.length > 0 && <label className="min-w-0 sm:w-64"><span className="sr-only">Exercise</span><select value={activeId} onChange={(event) => setExerciseId(event.target.value)} aria-label="Exercise" className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold text-ink">{options.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+            {options.length > 0 && <label className="min-w-0 sm:w-64"><span className="sr-only">Exercise</span><select value={activeId} onChange={(event) => setExerciseId(event.target.value)} aria-label="Exercise" className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold text-ink">{options.map((item) => <option key={item.id} value={item.id}>{item.picker ?? item.name}</option>)}</select></label>}
           </div>
+          {active?.picker && <p className="text-xs text-muted">{activeName} · completed workouts only</p>}
           {strength.length > 0 ? <LineChart points={strength} unit={`${profile.unit} e1RM`} title={`${activeName} estimated one-rep max`} featured /> : <EmptyChart label="Complete a workout in this time range and the chart will appear here." />}
         </div>
       </section>
