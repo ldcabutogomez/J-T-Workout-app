@@ -68,6 +68,8 @@ import { clearPendingLoads, clearPendingSetEdits, clearAllPendingSetEdits, hasPe
 import { TodayTab } from './components/TodayTab';
 import { ProgramTab } from './components/ProgramTab';
 import { ProgressTab } from './components/ProgressTab';
+import { clearCornerDevices } from './lib/cornerDirect';
+import { useCorner } from './components/CornerSync';
 import { SettingsTab } from './components/SettingsTab';
 import { VerificationTab } from './components/VerificationTab';
 import { RestTimer, type RestRequest } from './components/RestTimer';
@@ -150,6 +152,8 @@ export default function App() {
     () => (lock?.state === 'locked' ? profiles.find((item) => item.id === lock.id) ?? null : null),
     [profiles, lock],
   );
+
+  const cornerPanel = useCorner(profile, history, runs, historyReady);
 
   const showBanner = (text: string, error = false) => {
     setBanner({ text, error });
@@ -1283,7 +1287,7 @@ export default function App() {
         message={initError}
         onRetry={() => setInitAttempt((n) => n + 1)}
         onExportRaw={async () => { await exportTextFile(`jnt2-raw-data-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportRaw()); }}
-        onStartFresh={async () => { await dbService.resetAll(); clearAllPendingSetEdits(); window.location.reload(); }}
+        onStartFresh={async () => { await clearCornerDevices(); await dbService.resetAll(); clearAllPendingSetEdits(); window.location.reload(); }}
       />
     );
   }
@@ -1416,7 +1420,7 @@ export default function App() {
                 setProfiles(items => items.map(item => item.id === updated.id ? updated : item));
               }} />
           )}
-          extra={<>{profile && <NotificationsPanel profile={profile} config={cloudConfig} code={pairing.code} deviceId={deviceId} />}<UpdateCard update={appUpdate} activeWorkout={Boolean(activeSession) || workout.saving} persisted={persisted} backupAt={backupAt}
+          extra={<>{cornerPanel}{profile && <NotificationsPanel profile={profile} config={cloudConfig} code={pairing.code} deviceId={deviceId} />}<UpdateCard update={appUpdate} activeWorkout={Boolean(activeSession) || workout.saving} persisted={persisted} backupAt={backupAt}
             syncStatus={syncStatus} paired={paired} configured={Boolean(cloudConfig)} saving={workout.saving} failed={!!workout.failure} pending={hasInput} /></>} profiles={profiles} activeProfileId={profile?.id ?? ''} activeSession={activeSession} onSwitchUser={switchUser} onAddProfile={() => { if (!workout.busy.current) setAddingProfile(true); }} onStartNewCycle={activeSession || workout.saving ? undefined : () => setNewCycleOpen(true)} onUpdateProfile={updateProfile} onExportBackup={async () => {
           if (workout.busy.current) return showBanner('Wait for the workout to save before exporting.', true);
           try {
