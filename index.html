@@ -9,19 +9,21 @@
     <meta property="og:description" content="A mobile-first training app for partners built on the original GZCL Jacked & Tan 2.0 12-week powerbuilding curriculum." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#f4f0e8" />
+    <meta name="theme-color" content="#080b0f" />
+    <meta name="color-scheme" content="dark light" />
     <script>
-      // Apply the last-used profile theme before first paint so the app never flashes the default colors.
+      // Match the last profile's colors before the app loads, including system mode.
       try {
-        var papers = { lavender: '#f3eff9', blue: '#eef2f7', vermilion: '#f4f0e8', forest: '#eef4ee', rose: '#f9eff3' };
+        var papers = { vermilion: '#f6f5f4', lavender: '#f3eff9', blue: '#f4f7fa', forest: '#eef4ee', rose: '#f9eff3' };
         var saved = localStorage.getItem('jnt2_color_theme');
-        if (saved && papers[saved]) {
-          document.documentElement.dataset.theme = saved;
-          document.querySelector('meta[name="theme-color"]').setAttribute('content', papers[saved]);
-        }
+        var theme = Object.hasOwn(papers, saved) ? saved : 'blue';
+        var mode = localStorage.getItem('jnt2_appearance') || (saved ? 'system' : 'dark');
+        var dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.mode = dark ? 'dark' : 'light';
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#080b0f' : papers[theme];
       } catch (e) {}
     </script>
-    <meta name="color-scheme" content="light dark" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

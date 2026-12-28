@@ -72,11 +72,11 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
   const visibleHistory = showAllHistory ? filteredHistory : filteredHistory.slice(0, 12);
 
   return (
-    <div className="space-y-4">
+    <div className="progress-page">
       <AnalyticsDashboard profile={profile} history={history} />
       <RunProgress runs={runs} onDelete={onDeleteRun} />
 
-      <section className="animate-slide-up flex items-center gap-4 card p-5">
+      <section className="progress-goal flex items-center gap-4 card p-5">
         <ProgressRing value={streak.weeklyCount} max={streak.weeklyGoal} size={84}>
           <span className="font-mono text-base font-black text-ink">{fmtCount(streak.weeklyCount)}/{streak.weeklyGoal}</span>
         </ProgressRing>
@@ -87,7 +87,7 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
         </div>
       </section>
 
-      <section className="card p-5">
+      <section className="card progress-level p-5">
         <div className="flex items-baseline justify-between">
           <h2 className="font-black">Level {level.level} · {level.title}</h2>
           <span className="font-mono text-xs text-muted">{level.xp.toLocaleString()} XP</span>
@@ -98,9 +98,9 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
         <p className="mt-1 text-xs text-muted">{level.into} / {level.span} XP to level {level.level + 1}. Earn XP from sets, finished workouts, PRs, goal weeks and badges.</p>
       </section>
 
-      <section className="card p-5 space-y-3">
+      <section id="progress-badges" tabIndex={-1} className="card progress-badges p-5 space-y-3">
         <div className="flex items-baseline justify-between"><h2 className="text-xl font-black">Badges</h2><span className="chip">{earnedCount}/{BADGES.length} earned</span></div>
-        <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+        <div className="badge-grid">
           {BADGES.map((badge) => {
             const earned = unlocked.has(badge.id);
             const selected = badge.id === selectedBadgeId;
@@ -123,7 +123,7 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
         />
       </section>
 
-      <section className="card p-4 sm:p-5 space-y-3">
+      <section id="progress-history" tabIndex={-1} className="card p-4 sm:p-5 space-y-3">
         <h2 className="text-lg font-black">Session history</h2>
         {cycles.length > 1 && (
           <select value={cycleFilter} onChange={(event) => { setCycleFilter(event.target.value); setShowAllHistory(false); }} aria-label="Show cycle" className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold">
@@ -143,7 +143,7 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
             <span aria-hidden className={`absolute left-0 top-5 h-3.5 w-3.5 rounded-full border-2 border-surface ${prCount > 0 ? 'bg-gold ring-2 ring-gold/25' : session.status === 'completed' ? 'bg-ok' : session.status === 'partial' ? 'bg-accent' : 'bg-muted'}`} />
             {index < visibleHistory.length - 1 && <span aria-hidden className="absolute bottom-[-0.75rem] left-[6px] top-8 w-px bg-line" />}
           <article className="bg-paper/70 border border-line rounded-2xl p-3">
-            <button onClick={() => setExpanded(open ? null : session.sessionId)} className="w-full flex justify-between items-center gap-3 text-left min-h-11"><div className="min-w-0 flex-1"><strong className="text-sm">{session.workoutKind === 'custom' ? (session.customName ?? 'Custom workout') : <>{cycles.length > 1 ? `Cycle ${cycleNumber(cycleOf(session))} · ` : ''}Week {session.week} · Day {session.day}</>}</strong><div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1 text-xs uppercase"><span className={session.status === 'completed' ? 'text-ok' : session.status === 'partial' ? 'text-accent-ink' : 'text-muted'}>{session.status}</span>{session.workoutKind === 'custom' && <span className="text-muted">custom</span>}{session.isDemo && <span className="text-muted">demo</span>}<span className="text-muted">{setCount} sets</span>{prCount > 0 && <span className="font-bold text-gold-ink">{prCount} PR{prCount > 1 ? 's' : ''}</span>}{session.note && <span className="text-muted">note</span>}</div><p className="mt-1 text-xs text-muted">{new Date(session.completedTime ?? session.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}{volume > 0 ? ` · ${volume.toLocaleString()} ${session.settingsSnapshot.unit}` : ''}{loggedDurationMs(session) > 0 ? ` · ${Math.max(1, Math.round(loggedDurationMs(session) / 60_000))} min` : ''}</p>{volume > 0 && <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-sunk" aria-label={`${volume.toLocaleString()} ${session.settingsSnapshot.unit} volume`}><span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(4, (normalizedVolume / maxSessionVolume) * 100)}%` }} /></span>}</div>{open ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}</button>
+            <button aria-expanded={open} onClick={() => setExpanded(open ? null : session.sessionId)} className="w-full flex justify-between items-center gap-3 text-left min-h-11"><div className="min-w-0 flex-1"><strong className="text-sm">{session.workoutKind === 'custom' ? (session.customName ?? 'Custom workout') : <>{cycles.length > 1 ? `Cycle ${cycleNumber(cycleOf(session))} · ` : ''}Week {session.week} · Day {session.day}</>}</strong><div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1 text-xs uppercase"><span className={session.status === 'completed' ? 'text-ok' : session.status === 'partial' ? 'text-accent-ink' : 'text-muted'}>{session.status}</span>{session.workoutKind === 'custom' && <span className="text-muted">custom</span>}{session.isDemo && <span className="text-muted">demo</span>}<span className="text-muted">{setCount} sets</span>{prCount > 0 && <span className="font-bold text-gold-ink">{prCount} PR{prCount > 1 ? 's' : ''}</span>}{session.note && <span className="text-muted">note</span>}</div><p className="mt-1 text-xs text-muted">{new Date(session.completedTime ?? session.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}{volume > 0 ? ` · ${volume.toLocaleString()} ${session.settingsSnapshot.unit}` : ''}{loggedDurationMs(session) > 0 ? ` · ${Math.max(1, Math.round(loggedDurationMs(session) / 60_000))} min` : ''}</p>{volume > 0 && <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-sunk" aria-label={`${volume.toLocaleString()} ${session.settingsSnapshot.unit} volume`}><span className="block h-full rounded-full bg-accent" style={{ width: `${Math.max(4, (normalizedVolume / maxSessionVolume) * 100)}%` }} /></span>}</div>{open ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}</button>
             {open && <div className="border-t border-line mt-2 pt-3 space-y-2">
               {session.note && <p className="whitespace-pre-wrap rounded-xl bg-sunk p-2 text-xs text-ink-2"><strong>Workout note:</strong> {session.note}</p>}
               {session.encouragementMessage && <p className="text-xs text-accent-ink bg-accent/10 rounded-xl p-2">{session.encouragementMessage}</p>}

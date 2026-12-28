@@ -1,6 +1,5 @@
 import type { EncouragementTone, Gender, TrainingMaxKey, UserProfile, WeightUnit } from '../types';
 import { defaultSchedule, withTrainingDays } from '../engine/schedule';
-import { defaultThemeForId } from './theme';
 import { tmProblem } from './validateTm';
 
 export interface WizardInput {
@@ -58,7 +57,8 @@ export function buildProfileFromWizard(input: WizardInput, now: number = Date.no
     currentDay: 1,
     trainingMaxes,
     weeklyGoalSessions: input.weeklyGoalSessions,
-    colorTheme: defaultThemeForId(id),
+    colorTheme: 'blue',
+    appearanceMode: 'dark',
   };
   return { ...base, schedule: withTrainingDays(defaultSchedule(base, now, []), input.trainingDays) };
 }

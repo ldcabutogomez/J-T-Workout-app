@@ -65,14 +65,14 @@ function PairingPanel({ pairing }: { pairing: PairingUi }) {
   const [joinCode, setJoinCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const input = 'bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
-  const button = 'px-3 py-2 rounded-xl text-xs font-black';
+  const input = 'field';
+  const button = 'min-h-11 px-4 rounded-xl text-sm font-semibold';
 
   if (!pairing.configured) {
     return (
       <section className="card p-4">
-        <p className="font-black text-ink text-sm">Partner sync is not set up</p>
-        <p className="text-xs text-muted mt-1">This build has no backend configured, so only profiles on this phone are compared. See the README to enable syncing between phones.</p>
+        <h2>Partner sync is not set up</h2>
+        <p className="text-xs text-muted mt-1">The leaderboard shows local results. Comparing workouts across phones requires a connection to the partner service.</p>
       </section>
     );
   }
@@ -90,15 +90,15 @@ function PairingPanel({ pairing }: { pairing: PairingUi }) {
       <section className="card p-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs text-muted">Partner code</p>
-            <p className="font-mono font-black text-lg text-accent-ink tracking-wider">{display}</p>
+            <h2>Partner code</h2>
+            <p className="font-mono text-2xl font-semibold text-accent-ink tracking-wider">{display}</p>
           </div>
           <button onClick={share} className={`${button} bg-accent text-on-accent`}>{copied ? 'Copied' : 'Share'}</button>
         </div>
         <p className={`text-xs mt-2 ${status.state === 'error' ? 'text-bad' : 'text-muted'}`}>
           {status.state === 'error' ? `${status.error ?? 'Sync failed'}${status.at ? ` · last synced ${ago(status.at)}` : ''}` : status.at ? `Synced ${ago(status.at)}` : 'Waiting for first sync…'}
         </p>
-        <button onClick={() => { if (window.confirm('Unlink from your partner? Your local data is not affected.')) pairing.onUnlink(); }} className="text-xs text-muted underline mt-2">Unlink</button>
+        <button onClick={() => { if (window.confirm('Unlink from your partner? Your local data is not affected.')) pairing.onUnlink(); }} className="text-sm text-muted underline min-h-11">Unlink</button>
       </section>
     );
   }
@@ -106,12 +106,12 @@ function PairingPanel({ pairing }: { pairing: PairingUi }) {
   return (
     <section className="card p-4 space-y-3">
       <div>
-        <p className="font-black text-ink text-sm">Link your partner's phone</p>
-        <p className="text-xs text-muted mt-1">Shared with your partner: your stats (sessions per week, streak, volume, PRs), your photo, and live status (lifting now, today's workout, this week). Set-by-set logs never leave this phone. You can turn photo and live status off in Settings.</p>
+        <h2>Link your partner's phone</h2>
+        <p className="text-xs text-muted mt-1">Your partner sees weekly sessions, streak, volume and PRs. You can turn off photo and live status sharing in Settings. Set logs stay on this phone.</p>
       </div>
-      <button onClick={() => { setError(null); pairing.onCreate(); }} className={`${button} bg-accent text-on-accent w-full`}>Create a code</button>
+      <button onClick={() => { setError(null); pairing.onCreate(); }} className="btn-primary w-full">Create a code</button>
       <div className="flex gap-2">
-        <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="Or enter partner's code" autoCapitalize="characters" autoCorrect="off" spellCheck={false} className={`${input} flex-1 min-w-0 font-mono`} aria-label="Partner code" />
+        <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="Or enter partner's code" autoCapitalize="characters" autoCorrect="off" spellCheck={false} className={`${input} flex-1 min-w-0`} aria-label="Partner code" />
         <button onClick={() => setError(pairing.onJoin(joinCode))} className={`${button} bg-sunk text-ink`}>Join</button>
       </div>
       {error && <p role="alert" className="text-xs text-bad">{error}</p>}
@@ -210,89 +210,104 @@ export function TogetherTab({ board, youId, pairing, profiles, youLevel = 1, onT
   };
   if (!board) return <p className="text-sm text-muted p-4">Loading partners…</p>;
   return (
-    <div className="space-y-4">
-      <PairingPanel pairing={pairing} />
-      <SyncDetails pairing={pairing} />
-      <section className="grid grid-cols-2 gap-3">
-        {board.ranked.map((s) => {
-          const last = lastTrained(s);
-          const isYou = s.profileId === youId;
-          return (
-            <div key={s.profileId} className={`bg-surface border rounded-3xl p-4 flex flex-col items-center text-center ${isYou ? 'border-accent/60' : 'border-line'}`}>
-              <div className="mb-1"><Avatar profile={personFor(s)} size={44} decorative /></div>
-              <p className="font-black text-ink truncate max-w-full">{s.name}{isYou && <span className="text-accent-ink text-xs ml-1 align-middle">YOU</span>}</p>
-              {s.level !== undefined && <p className="text-xs font-bold text-accent-ink">Lv {s.level} · {flairById(flairOf(s))?.label ?? levelTitle(s.level)}</p>}
-              {!isYou && onTaunt && <TauntButton level={youLevel} onTaunt={onTaunt} />}
-              <div className="mt-2">
-                <ProgressRing value={s.weeklyCount} max={s.weeklyGoal} size={72}>
-                  <span className="font-mono text-sm font-black text-ink">{fmtCount(s.weeklyCount)}/{s.weeklyGoal}</span>
-                </ProgressRing>
+    <div>
+      <h1 className="coast-title">Together</h1>
+      <div className="coast-columns partner-columns">
+        <div className="coast-stack">
+          <section className="training-partners" aria-label="Weekly progress">
+            {board.ranked.map((s) => {
+              const last = lastTrained(s);
+              const isYou = s.profileId === youId;
+              return (
+                <div key={s.profileId} className={`card partner-stats ${isYou ? 'partner-self' : ''}`}>
+                  <div className="flex items-center gap-3">
+                    <Avatar profile={personFor(s)} size={44} decorative />
+                    <div className="min-w-0">
+                      <h2>{s.name}{isYou && <span className="text-accent-ink text-xs ml-2">You</span>}</h2>
+                      {s.level !== undefined && <p className="text-xs text-muted">Lv {s.level} · {flairById(flairOf(s))?.label ?? levelTitle(s.level)}</p>}
+                    </div>
+                  </div>
+                  <div className="my-4 flex items-center gap-4">
+                    <ProgressRing value={s.weeklyCount} max={s.weeklyGoal} size={76} stroke={6}>
+                      <span className="font-display text-xl font-semibold text-ink">{fmtCount(s.weeklyCount)}/{s.weeklyGoal}</span>
+                    </ProgressRing>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold">Weekly goal</p>
+                      <p className="text-xs text-muted flex items-center gap-1">{s.streakWeeks > 0 ? <StreakLabel weeks={s.streakWeeks} /> : 'No streak yet'}</p>
+                      <p className={`text-xs ${last.warn && s.daysSinceLast !== null ? 'text-bad' : 'text-muted'}`}>{last.text}</p>
+                    </div>
+                  </div>
+                  <PartnerLive stats={s} />
+                  <div className="mt-3 flex flex-wrap justify-between gap-1 border-t border-line pt-3 text-xs text-muted">
+                    <p>{s.sessionsCompleted + s.partialSessions} session{s.sessionsCompleted + s.partialSessions === 1 ? '' : 's'}{s.partialSessions > 0 ? ` (${s.partialSessions} partial)` : ''}</p>
+                    <p>Wk {s.currentWeek} · Day {s.currentDay}</p>
+                  </div>
+                  {s.syncedAt !== undefined && <p className="text-xs text-muted mt-1">Synced {ago(s.syncedAt)}</p>}
+                  {!isYou && onTaunt && <TauntButton level={youLevel} onTaunt={onTaunt} />}
+                </div>
+              );
+            })}
+            {pairing.configured && board.ranked.length < 2 && (
+              <div className="card partner-empty">
+                <Users className="w-8 h-8 text-accent-ink" />
+                <p className="mt-2 font-black text-ink">{pairing.code ? 'Waiting for your partner' : 'Add a training partner'}</p>
+                <p className="mt-1 text-xs text-muted">{pairing.code ? 'Send your partner the code so they can join.' : 'Link your phones to compare weekly goals, training volume and personal records.'}</p>
               </div>
-              <p className="text-xs text-muted mt-1">this week</p>
-              <p className="text-xs text-ink-2 mt-2 flex items-center gap-1">
-                {s.streakWeeks > 0 ? <StreakLabel weeks={s.streakWeeks} /> : 'No streak yet'}
-              </p>
-              <p className={`text-xs mt-1 ${last.warn ? 'text-bad' : 'text-muted'}`}>{last.text}</p>
-              {s.syncedAt !== undefined && <p className="text-xs text-muted mt-0.5">synced {ago(s.syncedAt)}</p>}
-              <PartnerLive stats={s} />
-              <p className="text-xs text-muted mt-1">{s.sessionsCompleted + s.partialSessions} session{s.sessionsCompleted + s.partialSessions === 1 ? '' : 's'}{s.partialSessions > 0 ? ` (${s.partialSessions} partial)` : ''}</p>
-              <p className="text-xs text-muted mt-1 font-mono">Wk {s.currentWeek} · Day {s.currentDay}</p>
-            </div>
-          );
-        })}
-        {board.ranked.length < 2 && (
-          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-line p-4 text-center">
-            <Users className="w-8 h-8 text-accent-ink" />
-            <p className="mt-2 font-black text-ink">{pairing.code ? 'Waiting for your partner' : 'Add a training partner'}</p>
-            <p className="mt-1 text-xs text-muted">{pairing.code ? 'Send them the code above. Your stats are already here.' : 'Link a partner above to compare stats. Your own stats show here right away.'}</p>
-          </div>
-        )}
-      </section>
+            )}
+          </section>
 
-      <section className="card p-4">
-        <h2 className="font-black text-ink mb-3">Leaderboard</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-xs text-muted text-left">
-                <th className="font-bold pb-2 pr-2">#</th>
-                <th className="font-bold pb-2 pr-2">Lifter</th>
-                <th className="font-bold pb-2 px-1 text-right">Score</th>
-                {CATEGORIES.map((c) => <th key={c.key} className="font-bold pb-2 px-1 text-right">{c.label}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {board.ranked.map((s, index) => (
-                <tr key={s.profileId} className={`border-t border-line ${s.profileId === youId ? 'text-accent-ink' : 'text-ink'}`}>
-                  <td className="py-2 pr-2 font-mono">{index + 1}</td>
-                  <td className="py-2 pr-2 font-bold"><span className="flex items-center gap-2"><Avatar profile={personFor(s)} size={24} decorative />{s.name}</span></td>
-                  <td className="py-2 px-1 text-right font-mono font-black">{s.score}</td>
-                  {CATEGORIES.map((c) => (
-                    <td key={c.key} className="py-2 px-1 text-right font-mono">
-                      {board.winners[c.key].includes(s.profileId) && <Trophy className="inline w-3 h-3 text-accent-ink mr-1 -mt-0.5" aria-label="Category leader" />}
-                      {c.value(s)}
-                    </td>
+          <section className="card leaderboard">
+            <h2 className="font-black text-ink mb-3">Leaderboard</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-xs text-muted text-left">
+                    <th className="font-bold pb-2 pr-2">#</th>
+                    <th className="font-bold pb-2 pr-2">Lifter</th>
+                    <th className="font-bold pb-2 px-1 text-right">Score</th>
+                    {CATEGORIES.map((c) => <th key={c.key} className="font-bold pb-2 px-1 text-right">{c.label}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.ranked.map((s, index) => (
+                    <tr key={s.profileId} className={`border-t border-line ${s.profileId === youId ? 'text-accent-ink' : 'text-ink'}`}>
+                      <td className="py-2 pr-2 font-mono">{index + 1}</td>
+                      <td className="py-2 pr-2 font-bold"><span className="flex items-center gap-2"><Avatar profile={personFor(s)} size={24} decorative /><span>{s.name}</span></span></td>
+                      <td className="py-2 px-1 text-right font-mono font-black"><span className="stat-label" aria-hidden="true">Score</span>{s.score}</td>
+                      {CATEGORIES.map((c) => (
+                        <td key={c.key} className="py-2 px-1 text-right font-mono">
+                          <span className="stat-label" aria-hidden="true">{c.label}</span>
+                          {board.winners[c.key].includes(s.profileId) && <Trophy className="inline w-3 h-3 text-accent-ink mr-1 -mt-0.5" aria-label="Category leader" />}
+                          {c.value(s)}
+                        </td>
+                      ))}
+                    </tr>
                   ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                </tbody>
+              </table>
+            </div>
+            <details className="mt-3">
+              <summary className="min-h-9 cursor-pointer text-xs font-bold text-accent-ink">How the score is built</summary>
+              <ul className="mt-2 space-y-2">
+                {board.ranked.map((s) => (
+                  <li key={s.profileId} className="text-xs">
+                    <p className={`font-bold ${s.profileId === youId ? 'text-accent-ink' : 'text-ink'}`}>{s.name}: {s.score}</p>
+                    <p className="text-muted">
+                      {s.scoreParts.map((part) => `${part.label} ${part.value === null ? 'building' : part.value} (${part.weightPct}%)`).join(' · ')}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-muted mt-3">Weekly compliance accounts for 30% of your score, consistency 20%, volume 15%, PRs per session 15%, volume trend 10% and strength trend 10%. Only volume compares pounds directly. Consistency and improvement can put a lighter lifter first.</p>
+              <p className="text-xs text-muted mt-2">We measure compliance against each lifter’s Monday–Sunday goal. When a metric is still building a baseline, its weight is shared across the others.</p>
+            </details>
+          </section>
         </div>
-        <details className="mt-3">
-          <summary className="min-h-9 cursor-pointer text-xs font-bold text-accent-ink">How the score is built</summary>
-          <ul className="mt-2 space-y-2">
-            {board.ranked.map((s) => (
-              <li key={s.profileId} className="text-xs">
-                <p className={`font-bold ${s.profileId === youId ? 'text-accent-ink' : 'text-ink'}`}>{s.name}: {s.score}</p>
-                <p className="text-muted">
-                  {s.scoreParts.map((part) => `${part.label} ${part.value === null ? 'building' : part.value} (${part.weightPct}%)`).join(' · ')}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </details>
-        <p className="text-xs text-muted mt-3">Ranked by a weighted score of weekly compliance (30%), consistency (20%), lbs lifted (15%), PRs per session (15%), volume trend (10%) and strength trend (10%). Lbs lifted counts, but only for 15%; the other parts compare a lifter with their own recent past, so a lighter lifter who trains consistently and improves can still rank first. A part still building a baseline (a new lifter, or a partner on an older build) is left out and its weight is shared by the rest. Weekly compliance is this Mon–Sun week against each lifter's weekly goal. Partner stats sync between your phones; set-level logs never leave this device.</p>
-      </section>
+        <div className="coast-stack partner-access">
+          <PairingPanel pairing={pairing} />
+          <SyncDetails pairing={pairing} />
+        </div>
+      </div>
     </div>
   );
 }

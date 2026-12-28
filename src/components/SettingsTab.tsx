@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { EncouragementTone, Gender, UserProfile, WeightUnit, WorkoutSession } from '../types';
 import { exerciseNameFor } from '../program/swapOptions';
 import { convertProfileUnit } from '../engine/jnt2Engine';
-import { Download, Upload, Users } from 'lucide-react';
+import { Check, Download, Upload } from 'lucide-react';
 import { canVibrate, feedback, haptic } from '../lib/feedback';
 import { AVATAR_COLORS, defaultAvatarColor, fileToAvatar } from '../lib/avatar';
 import { COLOR_THEMES, THEMES, themeForProfile } from '../lib/theme';
@@ -95,106 +95,128 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
   };
 
   return (
-    <div className="space-y-4">
-      <section className="card p-5 space-y-3">
-        <div className="flex items-center gap-2"><Users className="w-5 h-5 text-accent-ink" /><h1 className="text-xl font-black">This phone</h1></div>
-        <div className="flex items-center gap-3">
-          <Avatar profile={profile} size={44} decorative />
-          <div className="min-w-0">
-            <p className="font-black text-ink">{profile.name}'s phone</p>
-            <p className="text-xs text-muted">Week {profile.currentWeek} · Day {profile.currentDay} · {profile.unit}{profile.cycleCompleted ? ' · complete' : ''}</p>
-          </div>
+    <div className="preferences">
+      <h1 className="coast-title">Settings</h1>
+      <div className="coast-columns">
+        <div className="coast-stack">
+          <section className="card space-y-3">
+            <h2>Appearance</h2>
+            <ThemePicker profile={profile} onUpdateProfile={onUpdateProfile} level={level} />
+          </section>
+
+          <section className="card space-y-3">
+            <h2>Training days</h2>
+            <TrainingDays profile={profile} onUpdateProfile={onUpdateProfile} />
+            {recovery}
+            {onStartNewCycle && <button type="button" onClick={() => { if (window.confirm(profile.cycleCompleted ? 'Start the next cycle?' : 'Start a new cycle now? The current one is closed where it stands. Nothing is deleted.')) onStartNewCycle(); }} className="btn-secondary w-full">Start a new cycle</button>}
+          </section>
+
+          <section className="card space-y-3">
+            <h2>Equipment &amp; goals</h2>
+            <div className="grid grid-cols-2 gap-3 equipment-fields">
+              <label className="text-sm font-medium text-muted">Weight unit<select disabled={Boolean(activeSession)} value={profile.unit} onChange={(event) => setUnit(event.target.value as WeightUnit)} className="block w-full mt-1 field disabled:opacity-50"><option value="lb">Pounds (lb)</option><option value="kg">Kilograms (kg)</option></select></label>
+              <label className="text-sm font-medium text-muted">Equipment increment<input type="number" min="0.1" step="0.5" value={profile.equipmentIncrement} onChange={(event) => onUpdateProfile({ ...profile, equipmentIncrement: Number(event.target.value) })} className="block w-full mt-1 field" /></label>
+              <label className="text-sm font-medium text-muted">Barbell ({profile.unit})<input type="number" min="0" value={profile.barbellWeight} onChange={(event) => onUpdateProfile({ ...profile, barbellWeight: Number(event.target.value) })} className="block w-full mt-1 field" /></label>
+              <label className="text-sm font-medium text-muted">Weekly session goal<select value={profile.weeklyGoalSessions ?? 4} onChange={(event) => onUpdateProfile({ ...profile, weeklyGoalSessions: Number(event.target.value) })} className="block w-full mt-1 field"><option value={3}>3 sessions</option><option value={4}>4 sessions</option><option value={5}>5 sessions</option></select></label>
+            </div>
+            <label className="block text-sm font-medium text-muted">Encouragement tone<select value={profile.tone} onChange={(event) => onUpdateProfile({ ...profile, tone: event.target.value as EncouragementTone })} className="block w-full mt-1 field"><option value="minimal">Minimal</option><option value="warm">Warm</option><option value="playful">Playful</option><option value="off">Off</option></select></label>
+            <p className="text-xs text-muted">Changing units converts future profile TMs. Historical sets retain their recorded unit and are normalized only for comparisons.</p>
+            {!activeSession && <details className="text-xs text-ink-2">
+              <summary className="cursor-pointer font-bold">Preview conversion to {nextUnit}</summary>
+              <p className="mt-2">The increment will be {converted.equipmentIncrement} {nextUnit} and the bar will be {converted.barbellWeight} {nextUnit}. Rounding can change a max if you switch back.</p>
+              {([1, 2] as const).map(block => {
+                const key = block === 1 ? 'trainingMaxes' : 'block2ConfirmedTMs';
+                return Object.entries(profile[key] ?? {}).map(([lift, value]) => (
+                  <p key={key + lift} className="mt-1">Block {block} {lift.replace('_', ' ')} · {value} {profile.unit} → {converted[key]?.[lift as keyof typeof profile.trainingMaxes]} {nextUnit}</p>
+                ));
+              })}
+              {Object.entries(profile.variationTrainingMaxes ?? {}).map(([key, value]) => {
+                const [id, block] = key.split(':');
+                const after = converted.variationTrainingMaxes?.[key];
+                return <p key={key} className="mt-1">Block {block} {exerciseNameFor(id)} variation · {value} {profile.unit} → {after ? `${after} ${nextUnit}` : 'set again'}</p>;
+              })}
+            </details>}
+          </section>
+
+          <section className="card space-y-3">
+            <h2>Profile preferences</h2>
+            <label className="block text-sm font-medium text-muted">Lifter name<input value={profile.name} onChange={(event) => onUpdateProfile({ ...profile, name: event.target.value })} className="block w-full mt-1 field" /></label>
+            <label className="block text-sm font-medium text-muted">Gender
+              <select value={profile.gender ?? ''} onChange={(event) => onUpdateProfile({ ...profile, gender: event.target.value as Gender })} className="block w-full mt-1 field">
+                <option value="" disabled>Choose gender</option>
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+              </select>
+              <span className="mt-1 block text-xs normal-case font-normal text-muted">Chooses the anatomy figure shown with your shared workouts.</span>
+            </label>
+            <AvatarEditor profile={profile} onUpdateProfile={onUpdateProfile} />
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" checked={profile.shareLive !== false} onChange={(event) => onUpdateProfile({ ...profile, shareLive: event.target.checked })} className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-accent)]" />
+              <span>
+                <strong className="block text-ink">Share my photo and live status with my partner</strong>
+                <span className="text-xs text-muted">Your partner sees your picture, whether you are lifting right now, today's workout and this week's calendar. Set-by-set logs never leave this phone.</span>
+              </span>
+            </label>
+            <BirthdaySettings profile={profile} onUpdateProfile={onUpdateProfile} />
+          </section>
         </div>
-        <p className="text-xs text-muted">Your workouts, theme and partner link stay with you. Lending the phone to someone else? Switch who uses it.</p>
-        <button type="button" onClick={onSwitchUser} className="btn-secondary min-h-11 text-sm">Switch who uses this phone</button>
-        {recovery}
-        {onStartNewCycle && <button type="button" onClick={() => { if (window.confirm(profile.cycleCompleted ? 'Start the next cycle?' : 'Start a new cycle now? The current one is closed where it stands. Nothing is deleted.')) onStartNewCycle(); }} className="btn-secondary min-h-11 text-sm">Start a new cycle</button>}
-        {onAddProfile && <button type="button" onClick={onAddProfile} className="btn-secondary min-h-11 text-sm">Add another lifter</button>}
-      </section>
+        <div className="coast-stack">
+          <section className="card space-y-3">
+            <h2>This phone</h2>
+            <div className="flex items-center gap-3">
+              <Avatar profile={profile} size={44} decorative />
+              <div className="min-w-0">
+                <p className="text-lg font-semibold break-words">{profile.name}'s phone</p>
+                <p className="text-xs text-muted">Week {profile.currentWeek} · Day {profile.currentDay} · {profile.unit}{profile.cycleCompleted ? ' · complete' : ''}</p>
+              </div>
+            </div>
+            <p className="text-xs text-muted">Switch profiles before lending your phone. Each lifter keeps their own workouts and theme.</p>
+            <button type="button" onClick={onSwitchUser} className="btn-secondary w-full">Switch who uses this phone</button>
+            {onAddProfile && <button type="button" onClick={onAddProfile} className="btn-secondary w-full">Add another lifter</button>}
+          </section>
 
-      <section className="card p-5 space-y-4">
-        <h2 className="text-lg font-black">Profile preferences</h2>
-        <AvatarEditor profile={profile} onUpdateProfile={onUpdateProfile} />
-        <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" checked={profile.shareLive !== false} onChange={(event) => onUpdateProfile({ ...profile, shareLive: event.target.checked })} className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-accent)]" />
-          <span>
-            <strong className="block text-ink">Share my photo and live status with my partner</strong>
-            <span className="text-xs text-muted">Your partner sees your picture, whether you are lifting right now, today's workout and this week's calendar. Set-by-set logs never leave this phone.</span>
-          </span>
-        </label>
-        <ThemePicker profile={profile} onUpdateProfile={onUpdateProfile} level={level} />
-        <BirthdaySettings profile={profile} onUpdateProfile={onUpdateProfile} />
-        <FlairPicker profile={profile} onUpdateProfile={onUpdateProfile} level={level} />
-        <TrainingDays profile={profile} onUpdateProfile={onUpdateProfile} />
-        <label className="block text-xs uppercase font-bold text-muted">Lifter name<input value={profile.name} onChange={(event) => onUpdateProfile({ ...profile, name: event.target.value })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink" /></label>
-        <label className="block text-xs uppercase font-bold text-muted">Gender
-          <select value={profile.gender ?? ''} onChange={(event) => onUpdateProfile({ ...profile, gender: event.target.value as Gender })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink">
-            <option value="" disabled>Choose gender</option>
-            <option value="female">Female</option>
-            <option value="male">Male</option>
-          </select>
-          <span className="mt-1 block text-xs normal-case font-normal text-muted">Chooses the anatomy figure shown with your shared workouts.</span>
-        </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs uppercase font-bold text-muted">Weight unit<select disabled={Boolean(activeSession)} value={profile.unit} onChange={(event) => setUnit(event.target.value as WeightUnit)} className="block w-full mt-1 min-h-11 bg-paper disabled:opacity-50 border border-line rounded-xl px-3 text-sm normal-case text-ink"><option value="lb">Pounds (lb)</option><option value="kg">Kilograms (kg)</option></select></label>
-          <label className="text-xs uppercase font-bold text-muted">Equipment increment<input type="number" min="0.1" step="0.5" value={profile.equipmentIncrement} onChange={(event) => onUpdateProfile({ ...profile, equipmentIncrement: Number(event.target.value) })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink" /></label>
-          <label className="text-xs uppercase font-bold text-muted">Barbell ({profile.unit})<input type="number" min="0" value={profile.barbellWeight} onChange={(event) => onUpdateProfile({ ...profile, barbellWeight: Number(event.target.value) })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink" /></label>
-          <label className="text-xs uppercase font-bold text-muted">Weekly session goal<select value={profile.weeklyGoalSessions ?? 4} onChange={(event) => onUpdateProfile({ ...profile, weeklyGoalSessions: Number(event.target.value) })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink"><option value={3}>3 sessions</option><option value={4}>4 sessions</option><option value={5}>5 sessions</option></select></label>
+          <section className="card space-y-3">
+            <h2>Local backups</h2>
+            {backupInfo && (
+              <div className="rounded-xl bg-sunk p-3 text-xs text-ink-2 space-y-1">
+                <p>Last backup · <strong>{backupInfo.lastBackupAt ? new Date(backupInfo.lastBackupAt).toLocaleDateString() : 'never'}</strong>. Save a copy regularly to keep your workouts safe.</p>
+                <p>{backupInfo.persisted === true ? 'This phone has agreed to keep the app data safe from automatic cleanup.' : backupInfo.persisted === false ? 'This phone may clear app data if it runs low on space, so backups matter.' : 'Storage protection status is not available here.'}</p>
+              </div>
+            )}
+            {backupInfo?.canRestore && (
+              <button type="button" disabled={importing} onClick={undoImport} className="btn-secondary w-full">Undo last replace-all import</button>
+            )}
+            <p className="text-xs text-muted">Backups include all local profiles, settings, workout history, drafts, open edits and runs. Device pairing, sign-ins, demos and undo copies stay on this phone. Keep the file private.</p>
+            {status && <div role={status.error ? 'alert' : 'status'} className={`p-3 rounded-2xl text-xs ${status.error ? 'bg-bad/10 border border-bad/40 text-bad' : 'bg-ok/10 border border-ok/40 text-ok'}`}>{status.text}</div>}
+            <div className="grid grid-cols-2 gap-2"><button disabled={importing} onClick={() => { setStatus(null); onExportBackup(); }} className="btn-secondary"><Download className="inline w-4 h-4 mr-1 text-accent-ink" />Export</button><button disabled={importing} onClick={() => inputRef.current?.click()} className="btn-primary"><Upload className="inline w-4 h-4 mr-1" />Import</button></div>
+            <input ref={inputRef} type="file" accept="application/json,.json" onChange={importFile} className="hidden" />
+          </section>
+
+          {extra}
+
+          <section className="card space-y-3">
+            <h2>Feedback &amp; rewards</h2>
+            <Toggle label="Vibration" hint={canVibrate() ? 'Buzz on set logged, PRs, and rest end. On iPhone (iOS 17.4+) this is a light tick, and only when you tap something.' : 'Not supported on this device or browser.'} checked={profile.hapticsEnabled ?? true} onChange={(hapticsEnabled) => { onUpdateProfile({ ...profile, hapticsEnabled }); if (hapticsEnabled) window.setTimeout(() => haptic('pr'), 50); }} />
+            <Toggle label="Sounds" hint="Short chimes for PRs, finishing, and rest end." checked={profile.soundEnabled ?? true} onChange={(soundEnabled) => { onUpdateProfile({ ...profile, soundEnabled }); if (soundEnabled) window.setTimeout(() => feedback('badge'), 50); }} />
+            {wakeLockSupported() && <Toggle label="Keep screen on during workouts" hint="Stops the phone from locking between sets. Turns itself off when you finish." checked={profile.keepScreenOn ?? true} onChange={(keepScreenOn) => onUpdateProfile({ ...profile, keepScreenOn })} />}
+            <Toggle label="Large gym mode" hint="Bigger numbers and buttons when logging a set, easier to read and tap mid-lift." checked={profile.largeGymMode ?? false} onChange={(largeGymMode) => onUpdateProfile({ ...profile, largeGymMode })} />
+            <Toggle label="Auto-start rest timer" hint="Start a tier-based countdown after each logged set." checked={profile.autoStartRest ?? false} onChange={(autoStartRest) => onUpdateProfile({ ...profile, autoStartRest })} />
+            <div>
+              <p className="text-sm font-medium text-muted mb-1">Preview</p>
+              <div className="grid grid-cols-4 gap-2">
+                {([['setLogged', 'Set'], ['pr', 'PR'], ['finish', 'Finish'], ['timerEnd', 'Rest end']] as const).map(([kind, label]) => (
+                  <button key={kind} onClick={() => feedback(kind)} className="min-h-11 bg-sunk border border-line rounded-xl text-xs font-bold active:scale-[0.98] transition">{label}</button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="card space-y-3">
+            <h2>Avatar flair</h2>
+            <FlairPicker profile={profile} onUpdateProfile={onUpdateProfile} level={level} />
+          </section>
         </div>
-        <label className="block text-xs uppercase font-bold text-muted">Encouragement tone<select value={profile.tone} onChange={(event) => onUpdateProfile({ ...profile, tone: event.target.value as EncouragementTone })} className="block w-full mt-1 min-h-11 bg-paper border border-line rounded-xl px-3 text-sm normal-case text-ink"><option value="minimal">Minimal</option><option value="warm">Warm</option><option value="playful">Playful</option><option value="off">Off</option></select></label>
-        <p className="text-xs text-muted">Changing units converts future profile TMs. Historical sets retain their recorded unit and are normalized only for comparisons.</p>
-        {!activeSession && <details className="text-xs text-ink-2">
-          <summary className="cursor-pointer font-bold">Preview conversion to {nextUnit}</summary>
-          <p className="mt-2">The increment will be {converted.equipmentIncrement} {nextUnit} and the bar will be {converted.barbellWeight} {nextUnit}. Rounding can change a max if you switch back.</p>
-          {([1, 2] as const).map(block => {
-            const key = block === 1 ? 'trainingMaxes' : 'block2ConfirmedTMs';
-            return Object.entries(profile[key] ?? {}).map(([lift, value]) => (
-              <p key={key + lift} className="mt-1">Block {block} {lift.replace('_', ' ')} · {value} {profile.unit} → {converted[key]?.[lift as keyof typeof profile.trainingMaxes]} {nextUnit}</p>
-            ));
-          })}
-          {Object.entries(profile.variationTrainingMaxes ?? {}).map(([key, value]) => {
-            const [id, block] = key.split(':');
-            const after = converted.variationTrainingMaxes?.[key];
-            return <p key={key} className="mt-1">Block {block} {exerciseNameFor(id)} variation · {value} {profile.unit} → {after ? `${after} ${nextUnit}` : 'set again'}</p>;
-          })}
-        </details>}
-      </section>
-
-      <section className="card p-5 space-y-3">
-        <h2 className="text-lg font-black">Feedback &amp; rewards</h2>
-        <Toggle label="Vibration" hint={canVibrate() ? 'Buzz on set logged, PRs, and rest end. On iPhone (iOS 17.4+) this is a light tick, and only when you tap something.' : 'Not supported on this device or browser.'} checked={profile.hapticsEnabled ?? true} onChange={(hapticsEnabled) => { onUpdateProfile({ ...profile, hapticsEnabled }); if (hapticsEnabled) window.setTimeout(() => haptic('pr'), 50); }} />
-        <Toggle label="Sounds" hint="Short chimes for PRs, finishing, and rest end." checked={profile.soundEnabled ?? true} onChange={(soundEnabled) => { onUpdateProfile({ ...profile, soundEnabled }); if (soundEnabled) window.setTimeout(() => feedback('badge'), 50); }} />
-        {wakeLockSupported() && <Toggle label="Keep screen on during workouts" hint="Stops the phone from locking between sets. Turns itself off when you finish." checked={profile.keepScreenOn ?? true} onChange={(keepScreenOn) => onUpdateProfile({ ...profile, keepScreenOn })} />}
-        <Toggle label="Large gym mode" hint="Bigger numbers and buttons when logging a set, easier to read and tap mid-lift." checked={profile.largeGymMode ?? false} onChange={(largeGymMode) => onUpdateProfile({ ...profile, largeGymMode })} />
-        <Toggle label="Auto-start rest timer" hint="Start a tier-based countdown after each logged set." checked={profile.autoStartRest ?? false} onChange={(autoStartRest) => onUpdateProfile({ ...profile, autoStartRest })} />
-        <div>
-          <p className="text-xs uppercase font-bold text-muted mb-1">Preview</p>
-          <div className="grid grid-cols-4 gap-2">
-            {([['setLogged', 'Set'], ['pr', 'PR'], ['finish', 'Finish'], ['timerEnd', 'Rest end']] as const).map(([kind, label]) => (
-              <button key={kind} onClick={() => feedback(kind)} className="min-h-11 bg-sunk border border-line rounded-xl text-xs font-bold active:scale-[0.98] transition">{label}</button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {extra}
-
-      <section className="card p-5 space-y-3">
-        <h2 className="text-lg font-black">Local backups</h2>
-        {backupInfo && (
-          <div className="rounded-xl bg-sunk p-3 text-xs text-ink-2 space-y-1">
-            <p>Last backup: <strong>{backupInfo.lastBackupAt ? new Date(backupInfo.lastBackupAt).toLocaleDateString() : 'never'}</strong>. Your workouts live only on this phone, so save a copy now and then.</p>
-            <p>{backupInfo.persisted === true ? 'This phone has agreed to keep the app data safe from automatic cleanup.' : backupInfo.persisted === false ? 'This phone may clear app data if it runs low on space, so backups matter.' : 'Storage protection status is not available here.'}</p>
-          </div>
-        )}
-        {backupInfo?.canRestore && (
-          <button type="button" disabled={importing} onClick={undoImport} className="btn-secondary w-full">Undo last replace-all import</button>
-        )}
-        <p className="text-xs text-muted">Backups include all local profiles, settings, workout history, drafts, open edits and runs. Device pairing, sign-ins, demos and undo copies stay on this phone. Keep the file private.</p>
-        {status && <div role={status.error ? 'alert' : 'status'} className={`p-3 rounded-2xl text-xs ${status.error ? 'bg-bad/10 border border-bad/40 text-bad' : 'bg-ok/10 border border-ok/40 text-ok'}`}>{status.text}</div>}
-        <div className="grid grid-cols-2 gap-2"><button disabled={importing} onClick={() => { setStatus(null); onExportBackup(); }} className="min-h-12 bg-sunk border border-line rounded-2xl text-xs font-bold"><Download className="inline w-4 h-4 mr-1 text-accent-ink" />Export</button><button disabled={importing} onClick={() => inputRef.current?.click()} className="min-h-12 bg-accent text-on-accent rounded-2xl text-xs font-black"><Upload className="inline w-4 h-4 mr-1" />Import</button></div>
-        <input ref={inputRef} type="file" accept="application/json,.json" onChange={importFile} className="hidden" />
-      </section>
+      </div>
     </div>
   );
 }
@@ -206,8 +228,8 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint: strin
         <strong className="block text-sm text-ink">{label}</strong>
         <span className="block text-xs text-muted">{hint}</span>
       </span>
-      <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-ok' : 'bg-sunk'}`}>
-        <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white transition-all ${checked ? 'left-[22px]' : 'left-0.5'}`} />
+      <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-accent' : 'bg-sunk border border-line'}`}>
+        <span className={`absolute top-0.5 h-6 w-6 rounded-full transition-all ${checked ? 'bg-on-accent left-[22px]' : 'bg-muted left-0.5'}`} />
       </span>
     </button>
   );
@@ -280,33 +302,39 @@ function ThemePicker({ profile, onUpdateProfile, level }: { profile: UserProfile
   const current = themeForProfile(profile);
   return (
     <div>
-      <p className="eyebrow">Color theme</p>
-      <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Color theme">
-        {COLOR_THEMES.map((theme) => (
-          <button
-            key={theme}
-            type="button"
-            role="radio"
-            aria-checked={current === theme}
-            disabled={!themeUnlocked(theme, level)}
-            onClick={() => onUpdateProfile({ ...profile, colorTheme: theme })}
-            className={`disabled:opacity-50 flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-sm font-bold ${current === theme ? 'border-accent bg-accent/10 text-accent-ink' : 'border-line bg-surface text-ink'}`}
-          >
-            <span
-              aria-hidden
-              className="h-7 w-7 rounded-full border border-line"
-              style={{ background: `linear-gradient(135deg, ${THEMES[theme].paper} 50%, ${THEMES[theme].accent} 50%)` }}
-            />
-            {THEMES[theme].label}
-            {!themeUnlocked(theme, level) && <span className="text-xs font-normal text-muted">Level {THEME_UNLOCK_LEVEL[theme]}</span>}
-          </button>
-        ))}
+      <p className="text-sm text-muted">Color theme</p>
+      <div className="accent-options" role="radiogroup" aria-label="Color theme">
+        {COLOR_THEMES.map((theme) => {
+          const locked = !themeUnlocked(theme, level);
+          const selected = current === theme;
+          const palette = THEMES[theme];
+          return (
+            <button
+              key={theme}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={locked}
+              onClick={() => onUpdateProfile({ ...profile, colorTheme: theme })}
+            >
+              <span
+                aria-hidden
+                className="accent-preview"
+                style={{ '--swatch': palette.accent, '--swatch-dark': palette.darkAccent } as React.CSSProperties}
+              >
+                {selected && <Check size={17} strokeWidth={3} />}
+              </span>
+              {palette.label}
+              {locked && <span className="text-xs text-muted">Level {THEME_UNLOCK_LEVEL[theme]}</span>}
+            </button>
+          );
+        })}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <label className="text-xs font-bold uppercase text-muted">Brightness<select value={profile.appearanceMode ?? 'system'} onChange={(event) => onUpdateProfile({ ...profile, appearanceMode: event.target.value as UserProfile['appearanceMode'] })} className="field mt-1 normal-case"><option value="system">Follow device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-        <label className="text-xs font-bold uppercase text-muted">Seasonal pack<select value={profile.seasonalTheme ?? 'none'} onChange={(event) => onUpdateProfile({ ...profile, seasonalTheme: event.target.value as UserProfile['seasonalTheme'] })} className="field mt-1 normal-case"><option value="none">Off</option><option value="halloween">Halloween</option><option value="winter">Winter holidays</option><option value="valentine">Valentine&apos;s</option></select></label>
+      <div className="mt-3 grid grid-cols-2 gap-2 appearance-fields">
+        <label className="text-sm font-medium text-muted">Brightness<select value={profile.appearanceMode ?? 'system'} onChange={(event) => onUpdateProfile({ ...profile, appearanceMode: event.target.value as UserProfile['appearanceMode'] })} className="field mt-1 normal-case"><option value="system">Follow device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <label className="text-sm font-medium text-muted">Seasonal pack<select value={profile.seasonalTheme ?? 'none'} onChange={(event) => onUpdateProfile({ ...profile, seasonalTheme: event.target.value as UserProfile['seasonalTheme'] })} className="field mt-1 normal-case"><option value="none">Off</option><option value="halloween">Halloween</option><option value="winter">Winter holidays</option><option value="valentine">Valentine&apos;s</option></select></label>
       </div>
-      <p className="mt-2 text-xs text-muted">Seasonal colors are always optional and never activate themselves.</p>
+      <p className="mt-2 text-xs text-muted">{profile.seasonalTheme && profile.seasonalTheme !== 'none' ? 'Turn off the seasonal pack to use your chosen accent.' : 'Choose a seasonal pack to temporarily override your accent.'}</p>
     </div>
   );
 }
@@ -317,8 +345,8 @@ function BirthdaySettings({ profile, onUpdateProfile }: { profile: UserProfile; 
       <p className="eyebrow">Birthday Gains</p>
       <p className="mt-1 text-xs text-muted">Month and day stay on this device and are never shared.</p>
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <label className="text-xs font-bold uppercase text-muted">Month<select value={profile.birthdayMonth ?? ''} onChange={(event) => onUpdateProfile({ ...profile, birthdayMonth: event.target.value ? Number(event.target.value) : undefined })} className="field mt-1 normal-case"><option value="">Not set</option>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2024, index, 1).toLocaleDateString(undefined, { month: 'long' })}</option>)}</select></label>
-        <label className="text-xs font-bold uppercase text-muted">Day<input type="number" min={1} max={31} value={profile.birthdayDay ?? ''} onChange={(event) => onUpdateProfile({ ...profile, birthdayDay: event.target.value ? Math.max(1, Math.min(31, Number(event.target.value))) : undefined })} className="field mt-1 normal-case" /></label>
+        <label className="text-sm font-medium text-muted">Month<select value={profile.birthdayMonth ?? ''} onChange={(event) => onUpdateProfile({ ...profile, birthdayMonth: event.target.value ? Number(event.target.value) : undefined })} className="field mt-1 normal-case"><option value="">Not set</option>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{new Date(2024, index, 1).toLocaleDateString(undefined, { month: 'long' })}</option>)}</select></label>
+        <label className="text-sm font-medium text-muted">Day<input type="number" min={1} max={31} value={profile.birthdayDay ?? ''} onChange={(event) => onUpdateProfile({ ...profile, birthdayDay: event.target.value ? Math.max(1, Math.min(31, Number(event.target.value))) : undefined })} className="field mt-1 normal-case" /></label>
       </div>
     </div>
   );
@@ -329,7 +357,7 @@ function FlairPicker({ profile, onUpdateProfile, level }: { profile: UserProfile
   const badgeIds = (profile.unlockedBadges ?? []).map((badge) => badge.id);
   return (
     <div>
-      <p className="eyebrow">Flair <span className="normal-case font-normal">(Level {level})</span></p>
+      <p className="text-sm text-muted">Level {level}</p>
       <div className="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Avatar flair">
         {[{ id: '', label: 'None', level: 1, badge: undefined as string | undefined }, ...FLAIRS.filter((item) => !item.debuff)].map((flair) => {
           const locked = flair.id !== '' && !flairUnlocked(flair as (typeof FLAIRS)[number], level, badgeIds);
@@ -350,7 +378,7 @@ function FlairPicker({ profile, onUpdateProfile, level }: { profile: UserProfile
           );
         })}
       </div>
-      <p className="mt-2 text-xs text-muted">{next ? `Next unlock: ${next.text} at level ${next.level}. ` : ''}Taunts for your partner unlock at level {TAUNT_LEVEL}, with sharper ones as you climb. Level up by training.</p>
+      <p className="mt-2 text-xs text-muted">{next ? `Level ${next.level} · ${next.text}. ` : ''}Taunts for your partner unlock at level {TAUNT_LEVEL}, with sharper ones as you climb. Level up by training.</p>
     </div>
   );
 }
@@ -369,8 +397,7 @@ function TrainingDays({ profile, onUpdateProfile }: { profile: UserProfile; onUp
   };
   return (
     <div>
-      <p className="eyebrow">Training days</p>
-      <p className="mt-1 text-xs text-muted">Which weekday each workout lands on by default. You can still drag any workout to another day on the Program tab.</p>
+      <p className="mt-1 text-xs text-muted">Choose a weekday for each session. Drag a workout in Program to move it just once.</p>
       <div className="mt-2 grid grid-cols-1 gap-2">
         {DAY_NAMES.map((name, index) => (
           <label key={name} className="flex items-center justify-between gap-3 text-sm font-bold text-ink">

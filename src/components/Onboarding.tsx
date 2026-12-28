@@ -1,3 +1,4 @@
+import { Brand } from './Brand';
 import { useMemo, useState } from 'react';
 import type { EncouragementTone, Gender, TrainingMaxKey, UserProfile, WeightUnit } from '../types';
 import { REQUIRED_TRAINING_MAXES, getDayPrescription } from '../engine/jnt2Engine';
@@ -63,9 +64,9 @@ export function Onboarding({ onDone, onCancel }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-paper text-ink flex flex-col items-center p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
+    <div className="coast-entry min-h-screen text-ink flex flex-col items-center p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <div className="w-full max-w-md space-y-4">
-        <header className="pt-4">
+        <header className="card p-5"><div className="mb-4"><Brand /></div>
           <p className="eyebrow">Step {step + 1} of {STEPS.length} · {STEPS[step]}</p>
           <div className="mt-2 flex gap-1" aria-hidden>
             {STEPS.map((name, i) => <span key={name} className={`h-1.5 flex-1 rounded-full ${i <= step ? 'bg-accent' : 'bg-sunk'}`} />)}

@@ -28,3 +28,13 @@ export const THEME_TOKENS: Record<string, Record<string, string>> = {
   rose: { ...base, ...themeBlock('rose') },
 };
 
+
+function darkBlock(suffix = '') {
+  const selector = ":root[data-mode='dark']" + suffix + ' {';
+  const start = css.indexOf(selector);
+  assert.notEqual(start, -1, 'missing ' + selector);
+  return colorTokens(css.slice(start, css.indexOf('}', start)));
+}
+
+export const DARK_TOKENS = Object.fromEntries(Object.entries(THEME_TOKENS).map(([name, light]) =>
+  [name, { ...light, ...darkBlock(), ...darkBlock(`[data-theme='${name}']`) }]));

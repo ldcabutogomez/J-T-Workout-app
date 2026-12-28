@@ -18,7 +18,7 @@ export function StorageRecovery({ message, onRetry, onExportRaw, onStartFresh }:
     try { await action(); } catch (error) { setNote((error as Error).message); } finally { setBusy(false); }
   };
   return (
-    <div className="min-h-screen bg-paper text-ink flex items-center justify-center p-4">
+    <div className="coast-entry min-h-screen text-ink flex items-center justify-center p-4">
       <div role="alert" className="card w-full max-w-md space-y-4 p-6">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bad/10 text-bad"><AlertTriangle className="h-5 w-5" aria-hidden /></span>

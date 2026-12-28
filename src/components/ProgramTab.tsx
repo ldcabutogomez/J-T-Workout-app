@@ -70,15 +70,15 @@ export function ProgramTab({ profile, onUpdateProfile, activeSession, history = 
       ? REQUIRED_TRAINING_MAXES.filter(({ key }) => !(Number(values[key]) > 0) && Number(profile.trainingMaxes[key]) > 0).map(({ label }) => label)
       : [];
     return (
-      <section className="card p-5 ">
+      <section className="card max-card p-4 sm:p-5">
         <div className="flex justify-between items-start gap-3">
           <div><h2 className="text-lg font-black">Block {block} training maxes</h2><p className="text-xs text-muted">Personal estimated daily 2RMs · {block === 1 ? 'source inputs E4:E7 and O5' : 'separate source inputs AI4:AI7 and AS5'}</p></div>
-          <button onClick={() => isEditing ? save() : beginEdit(block)} className={`px-3 py-2 rounded-xl text-xs font-bold ${isEditing ? 'bg-ok text-on-accent' : 'bg-sunk border border-line'}`}>{isEditing ? <><Check className="inline w-3 h-3 mr-1" />Save</> : <><Sliders className="inline w-3 h-3 mr-1" />Edit</>}</button>
+          <button onClick={() => isEditing ? save() : beginEdit(block)} className="agenda-action">{isEditing ? <><Check className="inline w-3 h-3 mr-1" />Save</> : <><Sliders className="inline w-3 h-3 mr-1" />Edit</>}</button>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-4">
+        <div className="max-values">
           {REQUIRED_TRAINING_MAXES.map(({ key, label }) => (
-            <label key={key} className="bg-paper/70 border border-line rounded-2xl p-3 text-xs uppercase font-bold text-muted">{label}
-              {isEditing ? <input type="number" min="0" step={profile.equipmentIncrement} value={draft[key] ?? ''} placeholder={block === 2 && profile.trainingMaxes[key] ? String(profile.trainingMaxes[key]) : undefined} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value === '' ? undefined : Number(event.target.value) }))} className="w-full mt-1 bg-surface border border-line rounded-lg px-2 py-1.5 text-base normal-case text-accent-ink font-mono" /> : <span className="block mt-1 text-base normal-case text-accent-ink font-mono">{values[key] ? `${values[key]} ${profile.unit}` : 'Not set'}</span>}
+            <label key={key} className="text-sm text-muted">{label}
+              {isEditing ? <input type="number" min="0" step={profile.equipmentIncrement} value={draft[key] ?? ''} placeholder={block === 2 && profile.trainingMaxes[key] ? String(profile.trainingMaxes[key]) : undefined} onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value === '' ? undefined : Number(event.target.value) }))} className="w-full mt-1 bg-surface border border-line rounded-lg px-2 py-1.5 text-base normal-case text-accent-ink font-mono" /> : <span className="max-value">{values[key] ? `${values[key]} ${profile.unit}` : 'Not set'}</span>}
             </label>
           ))}
         </div>
@@ -90,24 +90,24 @@ export function ProgramTab({ profile, onUpdateProfile, activeSession, history = 
   };
 
   return (
-    <div className="space-y-4">
+    <div className="workbook-view">
       {renderTmCard(1)}
       {renderTmCard(2)}
 
-      <section className="card p-4 sm:p-5  space-y-4">
-        <div className="flex justify-between items-start gap-3"><div><h2 className="text-lg font-black">12-week workbook browser</h2><p className="text-xs text-muted">Original J&amp;T2.0 sheets, not the General Gainz hybrid</p></div><button onClick={() => setCustomizing((value) => !value)} className="text-xs text-accent-ink font-bold">{customizing ? 'Done' : 'Rename accessories'}</button></div>
-        <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-          {Array.from({ length: 12 }, (_, index) => index + 1).map((value) => <button key={value} onClick={() => setWeek(value)} className={`shrink-0 min-w-12 py-2 rounded-xl text-xs font-mono font-bold ${week === value ? 'bg-accent text-on-accent' : value === profile.currentWeek ? 'border border-accent/40 bg-sunk text-accent-ink' : 'bg-paper text-muted'}`}>W{value}</button>)}
+      <section className="card workbook-cards p-4 sm:p-5 space-y-4">
+        <div className="flex justify-between items-start gap-3"><div><h2 className="text-lg font-black">12-week workbook browser</h2><p className="text-xs text-muted">Original J&amp;T 2.0 sheets</p></div><button onClick={() => setCustomizing((value) => !value)} className="text-xs text-accent-ink font-bold">{customizing ? 'Done' : 'Rename accessories'}</button></div>
+        <div className="workbook-weeks">
+          {Array.from({ length: 12 }, (_, index) => index + 1).map((value) => <button key={value} aria-pressed={week === value} onClick={() => setWeek(value)} className={`shrink-0 min-w-12 py-2 rounded-xl text-xs font-mono font-bold ${week === value ? 'bg-accent text-on-accent' : value === profile.currentWeek ? 'border border-accent/40 bg-sunk text-accent-ink' : 'bg-paper text-muted'}`}>W{value}</button>)}
         </div>
-        <div className="grid grid-cols-4 gap-1 bg-paper p-1 rounded-2xl">
-          {[1, 2, 3, 4].map((value) => <button key={value} onClick={() => setDay(value)} className={`min-h-10 rounded-xl text-xs font-bold ${day === value ? 'bg-sunk text-accent-ink' : 'text-muted'}`}>Day {value}</button>)}
+        <div className="trend-periods workbook-days">
+          {[1, 2, 3, 4].map((value) => <button key={value} aria-pressed={day === value} onClick={() => setDay(value)} className={`min-h-10 rounded-xl text-xs font-bold ${day === value ? 'bg-sunk text-accent-ink' : 'text-muted'}`}>Day {value}</button>)}
         </div>
         {(day === 1 || day === 3) && onCustomize && (
           <AccessoryLauncher key={`${profile.id}:${week}:${day}`} profile={profile} active={current} day={day} week={week}
             history={history} programmed={current ? programExercises(current) : prescription.exercises}
             blockedReason={blockedReason} onChange={change => onCustomize(change, { week, day })} />
         )}
-        <div className="space-y-2">
+        <div className="prescribed-list">
           {prescription.exercises.map((slot) => {
             const mayCustomize = customizing && slot.loadBasis?.kind === 'user_selected' && slot.tier !== 'T1' && (slot.status === 'work' || slot.status === 'test');
             return <article key={slot.slotId} className={`bg-paper/70 border rounded-2xl p-4 ${slot.ambiguity ? 'border-accent/40' : 'border-line'}`}>
@@ -134,7 +134,7 @@ export function ProgramTab({ profile, onUpdateProfile, activeSession, history = 
         </section>
       )}
 
-      <section className="bg-surface border border-accent/40 rounded-3xl p-5"><h2 className="font-black text-accent-ink">Workbook ambiguity log</h2>{WORKBOOK_AMBIGUITIES.map((item) => <div key={item.id} className="mt-3 text-xs"><strong>{item.id}</strong><p className="text-muted mt-1">{item.decision}</p><p className="font-mono text-xs text-muted mt-1 break-all">{item.cells.join(' · ')}</p></div>)}</section>
+      <section className="card ambiguity-log p-5"><h2 className="font-black text-accent-ink">Workbook ambiguity log</h2>{WORKBOOK_AMBIGUITIES.map((item) => <div key={item.id} className="mt-3 text-xs"><strong>{item.id}</strong><p className="text-muted mt-1">{item.decision}</p><p className="font-mono text-xs text-muted mt-1 break-all">{item.cells.join(' · ')}</p></div>)}</section>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Brand } from './components/Brand';
 import { ScheduleRecovery } from './components/ScheduleRecovery';
 import { type AccessoryChange, updatePlans } from './program/lowerAccessories';
 import { configureAccessory } from './engine/sessionEngine';
@@ -53,7 +54,7 @@ import type { PublishItem } from './sync/community';
 import { runActivity, workoutActivity } from './engine/activity';
 import { composeBoard, snapshotFromHistory, weekKey, type PartnerSnapshot } from './engine/leaderboard';
 import { fmtCount, meetsGoal, sessionCredit, validCompleted, weekStart } from './engine/sessionValidity';
-import { catchUp, defaultSchedule, doneSlots, missedCount, mondayOf, moveWorkout, nextWorkout, positionAfter, slotDate, todayKey, weekAgenda, weeksBehind, withTrainingDays, type NextWorkout, type Slot } from './engine/schedule';
+import { catchUp, defaultSchedule, doneSlots, fromDateKey, missedCount, mondayOf, moveWorkout, nextWorkout, positionAfter, slotDate, todayKey, weekAgenda, weeksBehind, withTrainingDays, type NextWorkout, type Slot } from './engine/schedule';
 import { TrainingCalendar } from './components/TrainingCalendar';
 import { WeekStrip } from './components/WeekStrip';
 import { MoveSheet } from './components/MoveSheet';
@@ -84,7 +85,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { stopWorkoutTimer, toggleWorkoutTimer } from './lib/workoutTimer';
 import { createCustomWorkoutSession } from './engine/customWorkouts';
 import { CustomWorkouts } from './components/CustomWorkouts';
-import { Activity as ActivityIcon, CalendarDays, Dumbbell, Settings, ShieldCheck, TrendingUp, Users } from 'lucide-react';
+import { Activity as ActivityIcon, CalendarDays, SunMedium, Settings, BookOpen, ChartNoAxesCombined, Users } from 'lucide-react';
 
 /** Coach messages are remembered per cycle, so a phase milestone can be celebrated again in the next run. */
 const coachKey = (profile: UserProfile) => (profileCycleId(profile) === 'c1' ? profile.id : `${profile.id}:${profileCycleId(profile)}`);
@@ -93,6 +94,7 @@ type Tab = 'today' | 'program' | 'progress' | 'activity' | 'together' | 'setting
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('today');
+  React.useLayoutEffect(() => { window.scrollTo(0, 0); }, [tab]);
   // A post to scroll to and open in Activity. `n` changes on every request so the same post can be opened again.
   const [activityFocus, setActivityFocus] = useState<{ id: string; n: number } | null>(null);
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
@@ -1280,44 +1282,59 @@ export default function App() {
   if (lock?.state === 'choose') return <WhoUsesPhone profiles={profiles} onPick={chooseUser} />;
 
   return (
-    <div className="min-h-screen bg-paper text-ink flex flex-col font-sans selection:bg-accent selection:text-on-accent">
-      <OfflineIndicator />
+    <div className="coast-app" data-logging={Boolean(activeSession) && tab === 'today'}>
       {workout.failure && <DraftSaveError failure={workout.failure} current={activeSession} onReload={workout.reload} />}
       <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={Boolean(cloudConfig && pairing.code)} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
-      <header className="sticky top-0 z-30 bg-surface border-b border-line px-3 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="shrink-0">
-            <span className="font-display font-black text-lg text-accent-ink whitespace-nowrap">J&amp;T 2.0</span>
-            <div role="status" aria-label="Workout save status" className="text-xs font-bold leading-tight text-ink-2">
-              {workout.failure ? 'Unsaved changes' : workout.saving ? 'Saving…' : activeSession ? 'Saved on this device' : null}
+      <header className="coast-top">
+        <nav aria-label="Primary navigation">
+          <div className="coast-bar">
+            <Brand />
+            <time className="coast-date" dateTime={today}>{fromDateKey(today).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</time>
+            <div className="coast-status">
+              <OfflineIndicator />
+              <span role="status" aria-label="Workout save status" className={workout.failure ? 'text-bad' : undefined}>
+                {workout.failure ? 'Unsaved changes' : workout.saving ? 'Saving…' : activeSession ? 'Saved on this device' : null}
+              </span>
+              {profile && (
+                <div className="coast-lifter" aria-label={`Signed in as ${profile.name}`}>
+                  <Avatar profile={battery?.active ? { ...profile, flair: BATTERY_FLAIR } : profile} size={24} decorative />
+                  <span className="truncate">{profile.name}</span>
+                </div>
+              )}
+            </div>
+            <div className="coast-tools">
+              <PWAInstallButton activeWorkout={Boolean(activeSession) || workout.saving} />
+              <RestTimer key={profile?.id ?? 'none'} profileId={profile?.id} restRequest={restRequest} setsLogged={activeSession ? activeSession.exercises.reduce((sum, item) => sum + item.sets.filter((set) => set.completed).length, 0) : 0} />
+              <button type="button" onClick={() => setTab('verify')} aria-current={tab === 'verify' ? 'page' : undefined} aria-label="Workbook mapping and engine checks" title="Workbook mapping and engine checks">
+                <BookOpen aria-hidden="true" /><span className="hidden lg:inline">Workbook</span>
+              </button>
+              <button type="button" onClick={() => setTab('settings')} aria-current={tab === 'settings' ? 'page' : undefined} aria-label="Settings" title="Settings"><Settings aria-hidden="true" /></button>
             </div>
           </div>
-          {profile && (
-            <div className="flex min-w-0 items-center gap-1.5 rounded-xl bg-accent py-1 pl-1 pr-3 text-xs font-bold text-on-accent" aria-label={`Signed in as ${profile.name}`}>
-              <span className="flex rounded-full ring-2 ring-on-accent"><Avatar profile={battery?.active ? { ...profile, flair: BATTERY_FLAIR } : profile} size={22} decorative /></span>
-              <span className="truncate">{profile.name}</span>
-            </div>
-          )}
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <PWAInstallButton activeWorkout={Boolean(activeSession) || workout.saving} />
-          <button onClick={() => setTab('verify')} className="p-2 rounded-xl bg-ok/10 border border-ok/40 text-ok" aria-label="Workbook mapping and engine checks" title="Workbook mapping and engine checks">
-            <ShieldCheck className="w-4 h-4" />
-          </button>
-        </div>
+          <div className="coast-dock">
+            <NavButton active={tab === 'today'} label="Today" icon={<SunMedium />} onClick={() => setTab('today')} />
+            <NavButton active={tab === 'program'} label="Program" icon={<CalendarDays />} onClick={() => setTab('program')} />
+            <NavButton active={tab === 'progress'} label="Progress" icon={<ChartNoAxesCombined />} onClick={() => setTab('progress')} />
+            <NavButton active={tab === 'activity'} label="Activity" icon={<ActivityIcon />} badge={community.unread} onClick={() => setTab('activity')} />
+            <NavButton active={tab === 'together'} label="Together" icon={<Users />} onClick={() => setTab('together')} />
+          </div>
+        </nav>
       </header>
 
-      {banner && <div role={banner.error ? 'alert' : 'status'} className={`sticky top-[calc(57px+env(safe-area-inset-top))] z-20 px-4 py-2 text-xs font-bold text-center ${banner.error ? 'bg-bad text-on-accent' : 'bg-ink text-paper'}`}>{banner.text}</div>}
+      {banner && <div role={banner.error ? 'alert' : 'status'} className={`coast-banner z-20 px-4 py-2 text-xs font-bold text-center ${banner.error ? 'bg-bad text-on-accent' : 'bg-ink text-paper'}`}>{banner.text}</div>}
 
-      <main key={tab} className={`flex-1 p-3 sm:p-4 pb-[calc(7rem+env(safe-area-inset-bottom))] mx-auto w-full animate-fade-in ${tab === 'progress' ? 'max-w-5xl' : 'max-w-xl'}`}>
-        {tab === 'today' && <TodayTab extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onToggleTimer={handleToggleWorkoutTimer} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
+      <main key={tab} className="coast-main" data-page={tab}>
+        {tab === 'today' && <TodayTab onOpenProgram={() => setTab('program')} onOpenProgress={() => setTab('progress')} extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onToggleTimer={handleToggleWorkoutTimer} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
         {tab === 'program' && (
-          <div className="space-y-4">
+          <>
+          <h1 className="coast-title">Program</h1>
+          <div className="program-page">
             {schedule && <TrainingCalendar schedule={schedule} profile={profile ?? undefined} history={cycleHistory} runs={runs} today={today} onMove={handleMoveWorkout} onOpenMove={setMoveSlot} onCatchUp={handleCatchUp} />}
             {profile && <CustomWorkouts profile={profile} activeWorkout={Boolean(activeSession) || workout.saving} onSave={(updated) => void updateProfile(updated)} onStart={(template) => void startCustomWorkout(template)} />}
             <ProgramTab profile={profile} onUpdateProfile={updateProfile} activeSession={activeSession}
               history={history} cycleHistory={cycleHistory} onCustomize={historyReady ? handleCustomize : undefined} />
           </div>
+          </>
         )}
         {tab === 'progress' && <ProgressTab profile={profile} history={history} runs={runs} onEditSession={editCompletedSession} onDeleteRun={(id) => void handleDeleteRun(id)} onDeleteSession={async (id, demo) => {
           if (activeSessionRef.current?.sessionId === id) return showBanner('Finish or discard your edits before deleting that workout.', true);
@@ -1352,7 +1369,6 @@ export default function App() {
         {tab === 'verify' && <VerificationTab />}
       </main>
 
-      <RestTimer key={profile?.id ?? 'none'} profileId={profile?.id} restRequest={restRequest} setsLogged={activeSession ? activeSession.exercises.reduce((sum, item) => sum + item.sets.filter((set) => set.completed).length, 0) : 0} />
       <ToastStack toasts={toasts} />
       {profile && !profile.gender && <GenderPrompt profile={profile} onChoose={(gender) => void updateProfile({ ...profile, gender })} />}
       {summary && <WorkoutSummary data={summary} onDone={(post) => { if (post) community.publish('workout', post.sourceId, post.summary); setSummary(null); setTab('today'); }} />}
@@ -1369,18 +1385,15 @@ export default function App() {
           onClose={() => setMoveSlot(null)}
         />
       )}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-surface border-t border-line pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] px-1 flex justify-around max-w-xl mx-auto" aria-label="Primary navigation">
-        <NavButton active={tab === 'today'} label="Today" icon={<Dumbbell className="w-5 h-5" />} onClick={() => setTab('today')} />
-        <NavButton active={tab === 'program'} label="Program" icon={<CalendarDays className="w-5 h-5" />} onClick={() => setTab('program')} />
-        <NavButton active={tab === 'progress'} label="Progress" icon={<TrendingUp className="w-5 h-5" />} onClick={() => setTab('progress')} />
-        <NavButton active={tab === 'activity'} label="Activity" icon={<ActivityIcon className="w-5 h-5" />} badge={community.unread} onClick={() => setTab('activity')} />
-        <NavButton active={tab === 'together'} label="Together" icon={<Users className="w-5 h-5" />} onClick={() => setTab('together')} />
-        <NavButton active={tab === 'settings'} label="Settings" icon={<Settings className="w-5 h-5" />} onClick={() => setTab('settings')} />
-      </nav>
     </div>
   );
 }
 
 function NavButton({ active, label, icon, onClick, badge = 0 }: { active: boolean; label: string; icon: React.ReactNode; onClick: () => void; badge?: number }) {
-  return <button onClick={onClick} aria-current={active ? 'page' : undefined} aria-label={badge > 0 ? `${label}, ${badge} new` : undefined} className={`relative flex flex-col items-center justify-center min-w-12 flex-1 min-h-14 text-xs ${active ? 'text-accent-ink font-bold' : 'text-muted'}`}>{active && <span aria-hidden className="absolute top-0 h-[3px] w-9 rounded-full bg-accent" />}<span className="relative">{icon}{badge > 0 && <span aria-hidden className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-accent text-on-accent text-[10px] font-black grid place-items-center">{badge > 9 ? '9+' : badge}</span>}</span><span className="mt-1">{label}</span></button>;
+  return (
+    <button type="button" onClick={onClick} aria-current={active ? 'page' : undefined} aria-label={badge > 0 ? `${label}, ${badge} new` : undefined}>
+      <span className="relative" aria-hidden="true">{icon}{badge > 0 && <span className="coast-count">{badge > 9 ? '9+' : badge}</span>}</span>
+      {label}
+    </button>
+  );
 }

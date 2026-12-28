@@ -4,7 +4,7 @@ import test from 'node:test';
 import { COLOR_THEMES, THEMES, defaultThemeForId, isColorTheme, themeForProfile } from '../src/lib/theme';
 import { StorageService } from '../src/storage/db';
 import { profile } from './helpers';
-import { THEME_TOKENS } from './themeTokens';
+import { DARK_TOKENS, THEME_TOKENS } from './themeTokens';
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -31,11 +31,12 @@ test('picker swatches and the pre-paint script match the real palettes', () => {
   for (const name of COLOR_THEMES) {
     assert.equal(THEMES[name].paper, THEME_TOKENS[name].paper, `${name} paper swatch`);
     assert.equal(THEMES[name].accent, THEME_TOKENS[name].accent, `${name} accent swatch`);
+    assert.equal(THEMES[name].darkAccent, DARK_TOKENS[name].accent, `${name} dark swatch`);
     assert.ok(html.includes(`${name}: '${THEMES[name].paper}'`), `${name} paper color in index.html inline script`);
   }
 });
 
-test('color theme validation accepts the three themes only, and backups round-trip it', async () => {
+test('color theme validation accepts the five supported themes and backups round-trip them', async () => {
   assert.ok(COLOR_THEMES.every(isColorTheme));
   assert.equal(isColorTheme('dark'), false);
   assert.equal(isColorTheme(undefined), false);

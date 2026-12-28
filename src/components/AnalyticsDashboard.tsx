@@ -18,6 +18,7 @@ import {
 } from '../engine/trends';
 import { EmptyChart, LineChart, Sparkline } from './charts/Charts';
 import { TrendsCard } from './TrendsCard';
+import { TrainingMuscleMap } from './TrainingMuscleMap';
 import { MuscleRadarChart } from './MuscleRadarChart';
 import { muscleVolumeDistribution } from '../engine/muscleDistribution';
 import { analyticsSessions } from '../engine/trends';
@@ -42,10 +43,10 @@ function Comparison({ current, previous, unit = '' }: { current: number; previou
 
 function MetricTile({ icon: Icon, label, value, title, detail, points, bars = false, tone = 'accent' }: { icon: typeof Activity; label: string; value: string; title?: string; detail: React.ReactNode; points: TrendPoint[]; bars?: boolean; tone?: 'accent' | 'ok' | 'gold' }) {
   return (
-    <article className="min-w-0 rounded-2xl border border-line bg-surface p-3.5 shadow-sm">
-      <div className="flex items-center gap-1.5 text-muted"><Icon className="h-4 w-4" aria-hidden /><span className="text-xs font-bold uppercase tracking-wide">{label}</span></div>
-      <strong className="mt-1 block truncate font-mono text-3xl leading-none text-ink" title={title}>{value}</strong>
-      <Sparkline points={points} bars={bars} tone={tone} />
+    <article className="trend-vital">
+      <div className="flex items-center gap-1.5 text-muted"><Icon className="h-4 w-4" aria-hidden /><span className="text-sm">{label}</span></div>
+      <strong className="vital-value" title={title}>{value}</strong>
+      {points.some(point => point.value > 0) ? <Sparkline points={points} bars={bars} tone={tone} /> : <div className="trend-baseline" aria-hidden />}
       <div className="mt-1 min-h-4 leading-tight">{detail}</div>
     </article>
   );
@@ -106,7 +107,7 @@ function ActivityHeatmap({ days, range, goal }: { days: ActivityDay[]; range: An
 
   return (
     <section className="card overflow-hidden">
-      <div className="flex items-start justify-between gap-3 border-b border-line bg-sunk/70 px-5 py-4">
+      <div className="flex items-start justify-between gap-3 px-5 pt-4">
         <div><p className="eyebrow">Consistency</p><h2 className="text-xl font-black">Training activity</h2></div>
         <CalendarCheck2 className="mt-1 h-5 w-5 text-accent-ink" aria-hidden />
       </div>
@@ -152,11 +153,11 @@ function Insights({ insights }: { insights: AnalyticsInsight[] }) {
   return (
     <section className="card p-5">
       <div className="flex items-center gap-2"><Lightbulb className="h-5 w-5 text-gold-ink" aria-hidden /><div><p className="eyebrow">Highlights</p><h2 className="text-xl font-black">Training insights</h2></div></div>
-      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+      <div className="insight-list">
         {insights.map((insight) => {
           const Icon = insightIcon[insight.kind];
           return (
-            <article key={`${insight.kind}-${insight.title}`} className="rounded-2xl border border-line bg-paper p-3">
+            <article key={`${insight.kind}-${insight.title}`} className="rounded-xl bg-sunk p-3">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent/10 text-accent-ink"><Icon className="h-4 w-4" aria-hidden /></span>
               <h3 className="mt-2 text-sm font-black">{insight.title}</h3><p className="mt-0.5 text-xs leading-relaxed text-muted">{insight.body}</p>
             </article>
@@ -182,7 +183,8 @@ export function AnalyticsDashboard({ profile, history }: { profile: UserProfile;
   const volume = useMemo(() => analyticsVolumeByWeek(history, profile.unit, range, now), [history, profile.unit, range, now]);
   const prs = useMemo(() => prsByWeek(history, range, now), [history, range, now]);
   const duration = useMemo(() => workoutDurationSeries(history, range, now), [history, range, now]);
-  const muscleDistribution = useMemo(() => muscleVolumeDistribution(analyticsSessions(history, range, now), profile.unit), [history, range, now, profile.unit]);
+  const sessions = useMemo(() => analyticsSessions(history, range, now), [history, range, now]);
+  const muscleDistribution = useMemo(() => muscleVolumeDistribution(sessions, profile.unit), [sessions, profile.unit]);
   const workouts = useMemo<TrendPoint[]>(() => groupWeeks(days).map((week) => ({ at: week.at, value: week.count })), [days]);
   const { current, previous } = summary;
   const latestStrength = strength[strength.length - 1];
@@ -191,51 +193,65 @@ export function AnalyticsDashboard({ profile, history }: { profile: UserProfile;
   const strengthPct = strengthDelta !== null && firstStrength?.value ? Math.round((strengthDelta / firstStrength.value) * 1000) / 10 : null;
 
   return (
-    <div className="space-y-4">
-      <section className="card overflow-hidden shadow-sm">
-        <div className="bg-ink px-5 py-5 text-paper">
-          <div className="flex items-start justify-between gap-3">
-            <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-paper/70">Your training</p><h1 className="mt-1 text-2xl font-black">Progress analytics</h1></div>
-            <Activity className="h-7 w-7 text-accent" aria-hidden />
+    <div className="analytics-view">
+      <div className="trends-head">
+        <h1 className="coast-title">Progress<span className="sr-only"> analytics</span></h1>
+        <div className="card trend-toolbar">
+          <div className="trend-links">
+            {['Strength', 'Muscles', 'Volume', 'Running', 'Badges', 'History'].map(label => (
+              <button key={label} type="button" onClick={() => {
+                const section = document.getElementById('progress-' + label.toLowerCase());
+                section?.focus({ preventScroll: true });
+                section?.scrollIntoView({ block: 'start' });
+              }}>{label}</button>
+            ))}
           </div>
-          <div className="mt-4 grid grid-cols-3 gap-1 rounded-xl bg-paper/10 p-1" role="radiogroup" aria-label="Analytics time range">
-            {RANGE_OPTIONS.map((option) => <button key={option.value} type="button" role="radio" aria-checked={range === option.value} aria-label={option.long} onClick={() => setRange(option.value)} className={`min-h-10 rounded-lg text-xs font-black transition ${range === option.value ? 'bg-paper text-ink shadow-sm' : 'text-paper'}`}>{option.label}</button>)}
+          <div className="trend-periods" role="radiogroup" aria-label="Analytics time range">
+            {RANGE_OPTIONS.map(option => (
+              <button key={option.value} type="button" role="radio" aria-checked={range === option.value}
+                aria-label={option.long} onClick={() => setRange(option.value)}>{option.label}</button>
+            ))}
           </div>
         </div>
-        <div className="space-y-4 p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="eyebrow">Strength trajectory · Estimated one-rep max</p>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <strong className="font-mono text-4xl leading-none text-ink">{latestStrength ? Number(latestStrength.value.toFixed(1)) : '—'}{latestStrength && <span className="ml-1 text-lg text-muted">{profile.unit}</span>}</strong>
-                {strengthDelta !== null && strength.length >= 2 && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-black ${strengthDelta > 0 ? 'bg-ok/10 text-ok' : strengthDelta < 0 ? 'bg-sunk text-muted' : 'bg-sunk text-ink-2'}`}>{strengthDelta > 0 ? <TrendingUp className="h-3.5 w-3.5" aria-hidden /> : strengthDelta < 0 ? <TrendingDown className="h-3.5 w-3.5" aria-hidden /> : <Minus className="h-3.5 w-3.5" aria-hidden />}{strengthDelta > 0 ? '+' : ''}{strengthDelta} {profile.unit}{strengthPct !== null ? ` · ${strengthPct > 0 ? '+' : ''}${strengthPct}%` : ''}</span>}
-              </div>
-            </div>
-            {options.length > 0 && <label className="min-w-0 sm:w-64"><span className="sr-only">Exercise</span><select value={activeId} onChange={(event) => setExerciseId(event.target.value)} aria-label="Exercise" className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold text-ink">{options.map((item) => <option key={item.id} value={item.id}>{item.picker ?? item.name}</option>)}</select></label>}
-          </div>
-          {active?.picker && <p className="text-xs text-muted">{activeName} · completed workouts only</p>}
-          {strength.length > 0 ? <LineChart points={strength} unit={`${profile.unit} e1RM`} title={`${activeName} estimated one-rep max`} featured /> : <EmptyChart label="Complete a workout in this time range and the chart will appear here." />}
-        </div>
-      </section>
-
-      <section aria-label="Training summary" className="grid gap-2 lg:grid-cols-2">
-        <div className="card grid grid-cols-2 gap-2 p-2" aria-label="Workout and volume summary">
-          <MetricTile icon={CalendarCheck2} label="Workouts" value={fullNumber.format(current.workouts)} detail={<Comparison current={current.workouts} previous={previous?.workouts} />} points={workouts} bars tone="ok" />
-          <MetricTile icon={Dumbbell} label="Volume" value={compactNumber.format(current.volume)} title={`${fullNumber.format(current.volume)} ${profile.unit}`} detail={<Comparison current={current.volume} previous={previous?.volume} unit={profile.unit} />} points={volume} bars />
-        </div>
-        <div className="card grid grid-cols-2 gap-2 p-2" aria-label="Personal records and workout time summary">
-          <MetricTile icon={Trophy} label="All-time PRs" value={fullNumber.format(current.prs)} detail={<Comparison current={current.prs} previous={previous?.prs} />} points={prs} bars tone="gold" />
-          <MetricTile icon={Clock3} label="Avg active" value={current.averageDurationMinutes === null ? '—' : `${current.averageDurationMinutes}m`} detail={<span className="text-xs text-muted">{current.durationCoverage} of {current.workouts} timed</span>} points={duration} />
-        </div>
-      </section>
-
-      <MuscleRadarChart values={muscleDistribution} unit={profile.unit} />
-
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        <ActivityHeatmap key={range} days={days} range={range} goal={profile.weeklyGoalSessions ?? 4} />
-        <TrendsCard profile={profile} history={history} range={range} now={now} />
       </div>
-      <Insights insights={insights} />
+      <div className="strength-view" id="progress-strength" tabIndex={-1}>
+        <TrainingMuscleMap sessions={sessions} />
+        <div className="strength-detail">
+          <section aria-label="Training summary" className="card training-summary">
+            <div className="vital-pair" aria-label="Workout and volume summary">
+              <MetricTile icon={CalendarCheck2} label="Workouts" value={fullNumber.format(current.workouts)} detail={<Comparison current={current.workouts} previous={previous?.workouts} />} points={workouts} bars tone="ok" />
+              <MetricTile icon={Dumbbell} label="Volume" value={compactNumber.format(current.volume)} title={`${fullNumber.format(current.volume)} ${profile.unit}`} detail={<Comparison current={current.volume} previous={previous?.volume} unit={profile.unit} />} points={volume} bars />
+            </div>
+            <div className="vital-pair" aria-label="Personal records and workout time summary">
+              <MetricTile icon={Trophy} label="All-time PRs" value={fullNumber.format(current.prs)} detail={<Comparison current={current.prs} previous={previous?.prs} />} points={prs} bars tone="gold" />
+              <MetricTile icon={Clock3} label="Avg active" value={current.averageDurationMinutes === null ? '—' : `${current.averageDurationMinutes}m`} detail={<span className="text-xs text-muted">{current.durationCoverage} of {current.workouts} timed</span>} points={duration} />
+            </div>
+          </section>
+          <section className="card strength-graph">
+            <h2>Strength trajectory</h2>
+            <div className="strength-head">
+              <div>
+                <p className="text-sm text-muted">Estimated one-rep max</p>
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <strong className="font-mono text-4xl leading-none text-ink">{latestStrength ? Number(latestStrength.value.toFixed(1)) : '—'}{latestStrength && <span className="ml-1 text-lg text-muted">{profile.unit}</span>}</strong>
+                  {strengthDelta !== null && strength.length >= 2 && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-black ${strengthDelta > 0 ? 'bg-ok/10 text-ok' : strengthDelta < 0 ? 'bg-sunk text-muted' : 'bg-sunk text-ink-2'}`}>{strengthDelta > 0 ? <TrendingUp className="h-3.5 w-3.5" aria-hidden /> : strengthDelta < 0 ? <TrendingDown className="h-3.5 w-3.5" aria-hidden /> : <Minus className="h-3.5 w-3.5" aria-hidden />}{strengthDelta > 0 ? '+' : ''}{strengthDelta} {profile.unit}{strengthPct !== null ? ` · ${strengthPct > 0 ? '+' : ''}${strengthPct}%` : ''}</span>}
+                </div>
+              </div>
+              {options.length > 0 && <label className="min-w-0 exercise-pick"><span className="sr-only">Exercise</span><select value={activeId} onChange={(event) => setExerciseId(event.target.value)} aria-label="Exercise" className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold text-ink">{options.map((item) => <option key={item.id} value={item.id}>{item.picker ?? item.name}</option>)}</select></label>}
+            </div>
+            {active?.picker && <p className="text-xs text-muted">{activeName} · completed workouts only</p>}
+            {strength.length > 0 ? <LineChart points={strength} unit={`${profile.unit} e1RM`} title={`${activeName} estimated one-rep max`} featured /> : <EmptyChart label="Complete a workout in this time range and the chart will appear here." />}
+          </section>
+        </div>
+      </div>
+      <div className="progress-panels chart-panels" id="progress-volume" tabIndex={-1}>
+        <TrendsCard profile={profile} history={history} range={range} now={now} />
+        <MuscleRadarChart values={muscleDistribution} unit={profile.unit} />
+      </div>
+      <div className="progress-panels">
+        <ActivityHeatmap key={range} days={days} range={range} goal={profile.weeklyGoalSessions ?? 4} />
+        <Insights insights={insights} />
+      </div>
     </div>
   );
 }

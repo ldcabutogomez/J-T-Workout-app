@@ -1,41 +1,51 @@
 import { useMemo } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import type { ProfileSchedule, UserProfile, WorkoutSession } from '../types';
-import { mondayOf, weekAgenda, type DateKey } from '../engine/schedule';
+import { fromDateKey, mondayOf, weekAgenda, type AgendaStatus, type DateKey } from '../engine/schedule';
 
-const LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const statusLabels: Record<AgendaStatus, string> = {
+  completed: 'Done', partial: 'Partial', skipped: 'Skipped', missed: 'Missed', today: 'Planned', upcoming: 'Planned',
+};
 
-/** This week at a glance on Today: one cell per day, a dot per workout. Tap to open the full calendar. */
+function shortDate(date: DateKey) {
+  return fromDateKey(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/** One button opens the training calendar. Keep every slot visible on doubled-up days. */
 export function WeekStrip({ schedule, profile, history, today, onOpen }: { schedule: ProfileSchedule; profile?: UserProfile; history: WorkoutSession[]; today: DateKey; onOpen: () => void }) {
   const days = useMemo(() => weekAgenda(schedule, history, mondayOf(today), today, profile), [schedule, history, today, profile]);
+  const slots = days.flatMap(day => day.items);
+  const summary = Object.entries(statusLabels).filter(([status]) => status !== 'today').flatMap(([status, label]) => {
+    const total = slots.filter(item => item.status === status || (status === 'upcoming' && item.status === 'today')).length;
+    return total ? [total + ' ' + label.toLowerCase()] : [];
+  });
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="This week's schedule. Open the calendar."
-      className="card flex w-full items-stretch justify-between gap-1 p-3 text-left"
-    >
-      {days.map((day, index) => (
-        <span key={day.date} className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-1.5 ${day.isToday ? 'bg-accent/10' : ''}`}>
-          <span className={`text-xs font-semibold ${day.isToday ? 'text-accent-ink' : 'text-muted'}`}>{LETTERS[index]}</span>
-          <span className={`font-display text-base leading-none ${day.isToday ? 'text-accent-ink' : 'text-ink'}`}>{day.dayOfMonth}</span>
-          <span className="flex min-h-5 flex-col items-center justify-center gap-0.5" aria-hidden>
-            {day.items.length === 0 && <span className="h-1.5 w-1.5 rounded-full bg-line" />}
-            {day.items.map((item) => (
-              <span
-                key={item.key}
-                className={`rounded px-1 text-xs font-bold leading-4 ${
-                  item.status === 'completed' ? 'bg-ok text-on-accent'
-                    : item.status === 'partial' ? 'bg-ok/30 text-ok'
-                      : item.status === 'skipped' ? 'bg-sunk text-muted'
-                        : item.status === 'missed' ? 'bg-bad/15 text-bad'
-                          : 'bg-accent text-on-accent'}`}
-              >
+    <section className="card today-week">
+      <div className="today-split">
+        <div className="today-week-title">
+          <h2>This week</h2>
+          <small>{shortDate(days[0].date)} – {shortDate(days[6].date)}</small>
+        </div>
+        <button type="button" onClick={onOpen} aria-label="This week's schedule. Open the calendar." aria-describedby="today-schedule-summary">
+          Calendar <ArrowUpRight />
+        </button>
+      </div>
+      <div className="today-dates" id="today-schedule-summary">
+        {days.map(day => (
+          <span key={day.date} className="today-date" aria-current={day.isToday ? 'date' : undefined}>
+            <span>{day.weekday}</span>
+            <strong>{day.dayOfMonth}</strong>
+            {day.items.length === 0 && <span className="today-date-entry">–<span>Open</span></span>}
+            {day.items.map(item => (
+              <span key={item.key} className="today-date-entry" data-status={item.status}>
                 D{item.day}
+                <span>{statusLabels[item.status]}</span>
               </span>
             ))}
           </span>
-        </span>
-      ))}
-    </button>
+        ))}
+      </div>
+      <small>{summary.length ? summary.join(' · ') : 'No program workouts this week.'}</small>
+    </section>
   );
 }

@@ -20,16 +20,16 @@ export function RunProgress({ runs, onDelete }: { runs: RunSession[]; onDelete: 
   const lifetimeSeconds = runs.reduce((sum, run) => sum + run.durationSeconds, 0);
 
   return (
-    <section className="card overflow-hidden">
-      <div className="flex items-start justify-between gap-3 border-b border-gold/30 bg-gold/10 px-5 py-4">
+    <section id="progress-running" tabIndex={-1} className="card overflow-hidden">
+      <div className="flex items-start justify-between gap-3 px-5 pt-4">
         <div><p className="eyebrow">Supplemental training</p><h2 className="text-xl font-black">Running</h2></div>
         <Footprints className="h-6 w-6 text-gold-ink" aria-hidden />
       </div>
       <div className="space-y-5 p-5">
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-paper p-3"><Footprints className="mx-auto h-4 w-4 text-gold-ink" aria-hidden /><strong className="mt-1 block font-mono text-2xl">{summary.count}</strong><span className="text-xs text-muted">Runs this week</span></div>
-          <div className="rounded-2xl bg-paper p-3"><Route className="mx-auto h-4 w-4 text-gold-ink" aria-hidden /><strong className="mt-1 block font-mono text-2xl">{summary.distanceMeters > 0 ? Number(distanceFromMeters(summary.distanceMeters, unit).toFixed(2)) : '—'}</strong><span className="text-xs text-muted">{unit} this week</span></div>
-          <div className="rounded-2xl bg-paper p-3"><Gauge className="mx-auto h-4 w-4 text-gold-ink" aria-hidden /><strong className="mt-1 block font-mono text-2xl">{summary.count ? summary.averagePace.split(' ')[0] : '—'}</strong><span className="text-xs text-muted">Pace /{unit}</span></div>
+        <div className="run-totals">
+          <div className="trend-vital"><Footprints className="h-4 w-4 text-muted" aria-hidden /><strong className="vital-value">{summary.count}</strong><span className="text-xs text-muted">Runs this week</span></div>
+          <div className="trend-vital"><Route className="h-4 w-4 text-muted" aria-hidden /><strong className="vital-value">{summary.distanceMeters > 0 ? Number(distanceFromMeters(summary.distanceMeters, unit).toFixed(2)) : '—'}</strong><span className="text-xs text-muted">{unit} this week</span></div>
+          <div className="trend-vital"><Gauge className="h-4 w-4 text-muted" aria-hidden /><strong className="vital-value">{summary.count ? summary.averagePace.split(' ')[0] : '—'}</strong><span className="text-xs text-muted">Pace /{unit}</span></div>
         </div>
 
         <div>

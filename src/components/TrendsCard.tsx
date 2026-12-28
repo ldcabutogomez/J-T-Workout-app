@@ -34,12 +34,12 @@ export function TrendsCard({ profile, history, range, now }: { profile: UserProf
 
   return (
     <section className="card overflow-hidden">
-      <div className="border-b border-line bg-sunk/70 px-5 py-4">
+      <div className="px-5 pt-4">
         <p className="eyebrow">Workload</p>
         <h2 className="text-xl font-black">Training trends</h2>
       </div>
       <div className="space-y-4 p-5">
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-sunk p-1" role="radiogroup" aria-label="Trend to show">
+        <div className="trend-periods" role="radiogroup" aria-label="Trend to show">
           {tabs.map(({ key, label, icon: Icon }) => (
             <button key={key} type="button" role="radio" aria-checked={metric === key} onClick={() => setMetric(key)} className={`flex min-h-10 items-center justify-center gap-1 rounded-lg text-xs font-black transition ${metric === key ? 'bg-surface text-accent-ink shadow-sm' : 'text-muted'}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden />{label}

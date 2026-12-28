@@ -235,8 +235,8 @@ try {
   const luisPage = await luisContext.newPage();
   await luisPage.goto(origin, { waitUntil: 'networkidle' });
   await luisPage.getByText('Next scheduled session').waitFor();
-  assert.deepEqual(picks(await themeState(luisPage)), { theme: 'blue', accent: '#1f5fbf', chrome: '#eef2f7' });
-  assert.equal((await themeState(luisPage)).background, 'rgb(238, 242, 247)', 'page background follows the theme');
+  assert.deepEqual(picks(await themeState(luisPage)), { theme: 'blue', accent: '#00677d', chrome: '#f4f7fa' });
+  assert.equal((await themeState(luisPage)).background, 'rgb(244, 247, 250)', 'page background follows the theme');
   assert.equal(await luisPage.getByLabel('Signed in as Luis').count(), 1);
   await luisContext.close();
 

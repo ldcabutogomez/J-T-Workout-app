@@ -17,9 +17,13 @@ function productionServiceWorker(): Plugin {
     apply: 'build' as const,
     generateBundle(_options: unknown, bundle: Record<string, unknown>) {
       const generated = Object.keys(bundle).filter((name) => name !== 'sw.js').map((name) => `./${name}`);
-      const assets = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', ...generated];
-      const publicFingerprint = ['manifest.webmanifest', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']
-        .map((name) => readFileSync(path.resolve(rootDir, 'public', name)));
+      // The first workout can start offline before the lifter ever opens the anatomy view.
+      const publicFiles = [
+        'manifest.webmanifest', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
+        'anatomy/female-front.png', 'anatomy/female-back.png', 'anatomy/male-front.png', 'anatomy/male-back.png',
+      ];
+      const assets = ['./', './index.html', ...publicFiles.map(name => './' + name), ...generated];
+      const publicFingerprint = publicFiles.map(name => readFileSync(path.resolve(rootDir, 'public', name)));
       const bundleFingerprint = Object.values(bundle).map((item) => {
         const output = item as { code?: string; source?: string | Uint8Array };
         return output.code ?? output.source ?? '';

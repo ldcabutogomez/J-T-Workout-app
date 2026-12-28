@@ -1,0 +1,193 @@
+/* Corner's paired columns and stacks, shared by the account and community views. */
+.coast-columns, .coast-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.coast-columns { grid-template-columns: minmax(0, 1.65fr) minmax(315px, 1fr); }
+.coast-columns > *, .coast-stack > * { min-width: 0; }
+.coast-stack > .card:not(details), .activity-panel {
+  padding: 18px 22px;
+  overflow-wrap: break-word;
+}
+.coast-stack h2, .activity-panel h2 {
+  font: 650 1.17rem/1.24 var(--font-sans);
+  letter-spacing: -.029em;
+}
+.coast-stack .text-xs, .activity-panel .text-xs { font-size: .81rem; line-height: 1.55; }
+.coast-stack .font-black, .activity-panel .font-black { font-weight: 650; }
+.coast-stack .font-bold, .activity-panel .font-bold { font-weight: 600; }
+.coast-stack summary { min-height: 44px; align-content: center; }
+.coast-stack .grid > label { min-width: 0; align-self: end; }
+.preferences .field { min-width: 0; }
+.preferences .field[aria-label$=" weekday"] { width: 8.5rem; }
+.preferences [role="switch"] + [role="switch"] {
+  border-top: 1px solid var(--color-line);
+  padding-top: .8rem;
+}
+.preferences [role="radiogroup"] button:disabled { cursor: not-allowed; }
+.accent-options {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: .6rem 0 1rem;
+}
+.accent-options button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .4rem;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  background: var(--color-sunk);
+  color: var(--color-ink);
+  font-size: .84rem;
+  font-weight: 570;
+  padding: .85rem .1rem;
+}
+.accent-options button[aria-checked="true"], .accent-options button:enabled:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+  background: var(--soft);
+}
+.accent-preview {
+  width: 30px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--swatch);
+  color: var(--color-on-accent);
+}
+:root[data-mode="dark"] .accent-preview { background: var(--swatch-dark); }
+.accent-options button:disabled .accent-preview { opacity: .7; }
+
+@media (max-width: 970px) {
+  .coast-columns { grid-template-columns: minmax(0, 1fr); }
+  .coast-columns, .coast-stack { gap: 12px; }
+  .coast-stack > .card:not(details), .activity-panel { padding: 14px 15px; }
+  .coast-stack h2, .activity-panel h2 { font-size: 1.08rem; }
+}
+@media (max-width: 510px) {
+  .accent-options { gap: 5px; }
+  .accent-options button { font-size: clamp(.68rem, 2.83vw, .81rem); padding-block: .65rem; }
+  .accent-options .text-xs { font-size: .68rem; }
+}
+@media (max-width: 399px) {
+  .appearance-fields, .equipment-fields { grid-template-columns: minmax(0, 1fr); }
+  .preferences .field[aria-label$=" weekday"] { width: 6.25rem; }
+  .preferences [aria-label="Avatar flair"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 378px) {
+  .accent-options { display: flex; flex-wrap: wrap; }
+  .accent-options button { flex: 1 1 30%; font-size: .81rem; }
+}
+
+.training-partners {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+  gap: 16px;
+}
+.partner-stats, .partner-empty { padding: 20px; overflow-wrap: anywhere; }
+.partner-stats [role="img"] { flex-shrink: 0; }
+.partner-stats.partner-self { border-color: color-mix(in srgb, var(--color-accent) 48%, var(--rim)); }
+.partner-empty { display: grid; justify-items: center; align-content: center; text-align: center; }
+.partner-empty p { max-width: 32ch; }
+.leaderboard { container-type: inline-size; }
+.leaderboard th { font: 600 .685rem/1.45 var(--font-sans); text-transform: uppercase; letter-spacing: .07em; }
+.leaderboard td { vertical-align: middle; }
+.leaderboard td.font-mono { font: 600 1.25rem/1.1 var(--font-display); }
+.leaderboard .stat-label { display: none; }
+.leaderboard tbody tr:nth-child(even) { background-color: var(--color-sunk); }
+.leaderboard details { border-top: 1px solid var(--color-line); }
+.leaderboard summary { font-size: .875rem; }
+@container (width < 590px) {
+  .leaderboard thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .leaderboard :is(table, tbody) { display: block; }
+  .leaderboard tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 10px 0;
+    gap: 10px;
+  }
+  .leaderboard td { padding: 0; text-align: left; }
+  .leaderboard td:first-child { grid-area: 1/1; align-self: center; width: 2rem; }
+  .leaderboard td:nth-child(2) { grid-area: 1/1/2/-1; margin: auto 5rem auto 2rem; }
+  .leaderboard td:nth-child(3) { grid-area: 1/2; text-align: right; margin-left: auto; }
+  .leaderboard .stat-label { display: block; color: var(--color-muted); font: 500 .75rem/1.5 var(--font-sans); }
+}
+@media (max-width: 970px) {
+  .training-partners { gap: 12px; }
+  .partner-stats, .partner-empty { padding: 16px; }
+}
+
+.activity-messages { max-width: 48rem; }
+.activity-auth {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.activity-auth input { min-width: 0; }
+.activity-tabs {
+  display: inline-flex;
+  width: min(100%, 23rem);
+  background-color: var(--glass);
+  border: 1px solid var(--rim);
+  border-radius: 16px;
+  padding: 4px;
+  margin-bottom: 15px;
+}
+.activity-tabs button {
+  flex: 1;
+  font-size: .875rem;
+  font-weight: 590;
+  color: var(--color-muted);
+  border-radius: 12px;
+  min-height: 44px;
+}
+.activity-tabs [aria-selected="true"] { color: var(--color-on-accent); background: var(--color-accent); }
+.activity-tabs :disabled { opacity: .68; cursor: not-allowed; }
+.post-stats {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block: .9rem;
+  gap: 12px 0;
+  color: var(--color-muted);
+  font-size: .81rem;
+}
+.post-stats span { flex: 1; padding-inline: .8rem; }
+.post-stats span:first-child { padding-left: 0; }
+.post-stats span + span { border-left: 1px solid var(--color-line); }
+.activity-account button, .activity-panel p { overflow-wrap: anywhere; }
+.post-stats b { font: 600 clamp(1.65rem, 2vw, 2.1rem)/1 var(--font-display); }
+.post-stats span:first-child b { color: var(--color-accent-ink); }
+.post-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+}
+.post-actions button { min-height: 44px; font-size: .85rem; }
+
+@media (max-width: 460px) {
+  .activity-auth { flex-wrap: wrap; }
+  .activity-auth input.field { flex-basis: 100%; }
+  .activity-auth button { flex: 1; }
+  .post-stats span { padding-inline: .55rem; }
+  .post-stats span:nth-child(2) { flex: 1.45; }
+}
+
+@media (max-width: 970px) {
+  /* Keep notification controls above long feeds, with sign-out after the posts. */
+  .activity-access, .partner-columns > .coast-stack { display: contents; }
+  .notifications-panel { order: -1; }
+  .activity-account, .leaderboard { order: 1; }
+  .partner-empty { display: none; }
+}
+@media (max-width: 400px) {
+  .activity-columns figure > div:first-child { flex-wrap: wrap; gap: 4px; }
+  .activity-columns figure figcaption { flex-basis: 100%; }
+  .activity-columns figure [aria-hidden="true"] { white-space: nowrap; }
+}

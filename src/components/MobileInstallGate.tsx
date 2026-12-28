@@ -1,3 +1,4 @@
+import { Brand } from './Brand';
 import { useEffect, useState } from 'react';
 import { DatabaseBackup, Download, Share2 } from 'lucide-react';
 import { isAppleMobile } from '../lib/installMode';
@@ -28,9 +29,9 @@ export function MobileInstallGate({ hasData, onExport }: { hasData: boolean; onE
   };
 
   return (
-    <main className="min-h-screen bg-paper p-4 text-ink flex items-center justify-center">
+    <main className="coast-entry min-h-screen p-4 text-ink flex items-center justify-center">
       <section className="card w-full max-w-md p-6 shadow-lg">
-        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-on-accent"><Download className="h-6 w-6" aria-hidden /></span>
+        <Brand />
         <p className="eyebrow mt-4">Install before setup</p>
         <h1 className="mt-1 text-3xl font-black">Keep your workout data with the app</h1>
         <p className="mt-2 text-sm leading-relaxed text-ink-2">On phones, the browser and Home Screen app can keep separate local data. Install first, then enter your profile and training maxes inside the app.</p>

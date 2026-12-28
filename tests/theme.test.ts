@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { THEME_TOKENS, themeBlock } from './themeTokens';
+import { DARK_TOKENS, THEME_TOKENS, themeBlock } from './themeTokens';
 
 const base = THEME_TOKENS.vermilion;
 
@@ -92,3 +92,16 @@ test('no leftover template colors, old hex values, or emoji in the UI source', (
   }
   assert.deepEqual(problems, []);
 });
+
+for (const [themeName, t] of Object.entries(DARK_TOKENS)) {
+  test(themeName + ': dark-mode controls and text contrast with their backgrounds', () => {
+    for (const foreground of ['ink', 'ink-2', 'muted', 'accent', 'ok', 'bad', 'warn', 'gold-ink']) {
+      for (const background of ['paper', 'surface', 'sunk']) {
+        assert.ok(contrast(t[foreground], t[background]) >= 4.5, foreground + ' on ' + background);
+      }
+    }
+    for (const tile of ['accent', 'ok', 'bad', 'gold-ink', 'clay', 'teal', 'violet', 'cobalt']) {
+      assert.ok(contrast(t['on-accent'], t[tile]) >= 4.5, 'text on ' + tile);
+    }
+  });
+}

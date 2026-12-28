@@ -99,14 +99,14 @@ function Card({ item, community, me, focusSignal }: { item: FeedItem; community:
       {s.kind === 'run' ? (
         <>
           <p className="eyebrow mt-3">Run</p>
-          <p className="font-black text-ink text-xl mt-0.5">{s.distance}</p>
+          <h2 className="mt-1">{s.distance}</h2>
           <p className="text-xs text-muted">{s.duration} · {s.pace}{s.effort !== undefined ? ` · effort ${s.effort}/10` : ''}</p>
         </>
       ) : (
         <>
           <p className="eyebrow mt-3">{s.partial ? 'Partial workout' : 'Workout'}{s.custom ? ' · Custom' : ` · Week ${s.week}, Day ${s.day}`}</p>
-          <p className="font-black text-ink text-xl mt-0.5">{s.title}</p>
-          <div className="mt-1 flex gap-4 text-xs text-muted">
+          <h2 className="mt-1">{s.title}</h2>
+          <div className="post-stats">
             <span><b className="text-ink">{s.sets}</b> sets</span>
             <span><b className="text-ink">{s.volumeLb.toLocaleString()}</b> lb</span>
             {s.minutes !== null && <span><b className="text-ink">{s.minutes}</b> min</span>}
@@ -116,7 +116,7 @@ function Card({ item, community, me, focusSignal }: { item: FeedItem; community:
         </>
       )}
       {s.wrap && <p className="text-sm text-ink mt-3 break-words">{s.wrap}</p>}
-      <div className="mt-3 flex gap-2">
+      <div className="post-actions">
         <button
           onClick={() => community.toggleLike(item.id)}
           aria-pressed={item.likedByMe}
@@ -156,9 +156,9 @@ function Notifications({ community, onOpenPost }: { community: CommunityState; o
     : push.support === 'unsupported' ? 'This phone cannot receive notifications here.' : null;
   if (items.length === 0 && push.support === 'not-configured') return null;
   return (
-    <div className="card p-3 space-y-2">
+    <div className="card notifications-panel space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <button onClick={() => { const next = !open; setOpen(next); if (next) community.markNotificationsSeen(); }} aria-expanded={open} className="flex items-center gap-2 text-left min-w-0">
+        <button onClick={() => { const next = !open; setOpen(next); if (next) community.markNotificationsSeen(); }} aria-expanded={open} className="flex items-center gap-2 text-left min-w-0 min-h-11">
           <span className="relative grid h-8 w-8 place-items-center rounded-full bg-sunk text-ink">
             <Bell className="w-4 h-4" />
             {community.unread > 0 && <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-accent text-on-accent text-[10px] font-black grid place-items-center">{community.unread}</span>}
@@ -225,48 +225,59 @@ export function ActivityTab({ community, config, memberName, me, focus, onShareH
   const target = local && (!focus || local.n >= focus.n) ? local : focus ?? null;
   // Everyone's posts, so the one being opened is never filtered out.
   useEffect(() => { if (target) setFilter('all'); }, [target?.n]);
-  const input = 'bg-paper border border-line rounded-xl px-3 py-2 text-sm text-ink';
-  const button = 'px-3 py-2 rounded-xl text-xs font-black';
+  const input = 'field';
+  const button = 'min-h-11 px-3 py-2 rounded-xl text-sm font-semibold';
 
   if (!community.configured) {
     return (
-      <section className="card p-4">
-        <p className="font-black text-ink text-sm">Activity is not set up</p>
-        <p className="text-xs text-muted mt-1">This build has no backend configured. See the README to turn on accounts and the activity feed.</p>
-      </section>
+      <>
+        <h1 className="coast-title">Activity</h1>
+        <section className="card activity-panel max-w-3xl">
+          <h2>Activity is not set up</h2>
+          <p className="mt-2 text-sm text-muted">The community feed needs a connection to the J&amp;T service. You can still log workouts and runs on this device and review them in Progress.</p>
+        </section>
+      </>
     );
   }
 
   if (!community.signedIn) {
     return (
-      <section className="card p-4 space-y-3">
-        <div>
-          <p className="font-black text-ink text-sm">Join the community</p>
-          <p className="text-xs text-muted mt-1">Sign in with your email to see everyone's workouts and runs, like them and comment. You share stats, worked muscle groups, a short wrap-up and your comments, as {memberName || 'your profile name'}. Exercise lists, set-by-set logs and notes stay on this phone.</p>
+      <>
+        <h1 className="coast-title">Activity</h1>
+        <div className="coast-columns">
+          <section className="card activity-panel space-y-3">
+            <h2>Join the community</h2>
+            <p className="text-sm text-muted">Sign in to see workouts and runs, leave comments and message other lifters.</p>
+            {community.linkSentTo ? (
+              <div className="space-y-2">
+                <p className="text-xs text-ink">We sent a sign-in code to {community.linkSentTo}. The email comes from J&amp;T 2.0 through Supabase, our sign-in provider, so check spam if it is not there. Type the code below. Do not tap any link in the email, because that opens your browser instead of this app.</p>
+                <form className="activity-auth" onSubmit={(e) => { e.preventDefault(); if (code.trim()) void community.verifyCode(code); }}>
+                  <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Code from email" className={`${input} flex-1 min-w-0`} aria-label="Sign-in code" />
+                  {typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function' && (
+                    <button type="button" onClick={() => { void navigator.clipboard.readText().then((text) => setCode(text.replace(/\D/g, '').slice(0, 10))).catch(() => { /* clipboard blocked: type or paste into the box instead */ }); }} className={`${button} bg-sunk text-ink`}>Paste</button>
+                  )}
+                  <button type="submit" disabled={community.authBusy} className={`${button} bg-accent text-on-accent disabled:opacity-60`}>{community.authBusy ? 'Checking…' : 'Verify'}</button>
+                </form>
+                <button type="button" onClick={() => { setCode(''); community.cancelSignIn(); }} className="text-xs text-muted underline">Use a different email</button>
+              </div>
+            ) : (
+              <form className="activity-auth" onSubmit={(e) => { e.preventDefault(); if (email.includes('@')) void community.signIn(email); }}>
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className={`${input} flex-1 min-w-0`} aria-label="Email" />
+                <button type="submit" disabled={community.authBusy} className={`${button} bg-accent text-on-accent disabled:opacity-60`}>{community.authBusy ? 'Sending…' : 'Email me a code'}</button>
+              </form>
+            )}
+            {!community.linkSentTo && (
+              <button type="button" onClick={() => { if (email.includes('@')) community.haveCode(email); }} disabled={!email.includes('@')} className="min-h-11 text-sm text-muted underline disabled:opacity-60">I already have a code (enter your email first)</button>
+            )}
+            {community.error && <p className="text-xs text-bad">{community.error}</p>}
+          </section>
+          <section className="card activity-panel space-y-3">
+            <h2>What you share</h2>
+            <p className="text-sm">Your posts appear under <strong>{memberName || 'your profile name'}</strong>. They include stats, muscle groups and a short workout summary.</p>
+            <p className="text-sm text-muted">Your exercise list, set logs and notes stay on this phone.</p>
+          </section>
         </div>
-        {community.linkSentTo ? (
-          <div className="space-y-2">
-            <p className="text-xs text-ink">We sent a sign-in code to {community.linkSentTo}. The email comes from J&amp;T 2.0 through Supabase, our sign-in provider, so check spam if it is not there. Type the code below. Do not tap any link in the email, because that opens your browser instead of this app.</p>
-            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (code.trim()) void community.verifyCode(code); }}>
-              <input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Code from email" className={`${input} flex-1 min-w-0`} aria-label="Sign-in code" />
-              {typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function' && (
-                <button type="button" onClick={() => { void navigator.clipboard.readText().then((text) => setCode(text.replace(/\D/g, '').slice(0, 10))).catch(() => { /* clipboard blocked: type or paste into the box instead */ }); }} className={`${button} bg-sunk text-ink`}>Paste</button>
-              )}
-              <button type="submit" disabled={community.authBusy} className={`${button} bg-accent text-on-accent disabled:opacity-60`}>{community.authBusy ? 'Checking…' : 'Verify'}</button>
-            </form>
-            <button type="button" onClick={() => { setCode(''); community.cancelSignIn(); }} className="text-xs text-muted underline">Use a different email</button>
-          </div>
-        ) : (
-          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (email.includes('@')) void community.signIn(email); }}>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className={`${input} flex-1 min-w-0`} aria-label="Email" />
-            <button type="submit" disabled={community.authBusy} className={`${button} bg-accent text-on-accent disabled:opacity-60`}>{community.authBusy ? 'Sending…' : 'Email me a code'}</button>
-          </form>
-        )}
-        {!community.linkSentTo && (
-          <button type="button" onClick={() => { if (email.includes('@')) community.haveCode(email); }} disabled={!email.includes('@')} className="text-xs text-muted underline disabled:opacity-50">I already have a code (enter your email above first)</button>
-        )}
-        {community.error && <p className="text-xs text-bad">{community.error}</p>}
-      </section>
+      </>
     );
   }
 
@@ -277,40 +288,55 @@ export function ActivityTab({ community, config, memberName, me, focus, onShareH
     try { await onShareHistory(); } finally { setSharing(false); }
   };
 
-  if (section === 'messages' && config) return <section className="space-y-3"><div className="grid grid-cols-2 gap-1 rounded-xl bg-sunk p-1" role="tablist" aria-label="Community sections"><button role="tab" aria-selected={false} onClick={() => setSection('feed')} className="min-h-11 rounded-lg text-sm font-bold text-muted">Feed</button><button role="tab" aria-selected className="min-h-11 rounded-lg bg-surface text-sm font-black text-ink">Messages</button></div><DirectMessages config={config} community={community} /></section>;
-
+  const messages = section === 'messages' ? config : null;
   return (
-    <section className="space-y-3">
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-sunk p-1" role="tablist" aria-label="Community sections"><button role="tab" aria-selected className="min-h-11 rounded-lg bg-surface text-sm font-black text-ink">Feed</button><button role="tab" aria-selected={false} onClick={() => setSection('messages')} className="min-h-11 rounded-lg text-sm font-bold text-muted">Messages</button></div>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex gap-1" role="group" aria-label="Filter activity">
-          {(['all', 'mine'] as const).map((value) => (
-            <button key={value} onClick={() => setFilter(value)} aria-pressed={filter === value} className={`${button} ${filter === value ? 'bg-accent text-on-accent' : 'bg-sunk text-ink'}`}>{value === 'all' ? 'Everyone' : 'Mine'}</button>
-          ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={community.refresh} disabled={community.busy} className={`${button} bg-sunk text-ink inline-flex items-center gap-1`} aria-label="Refresh activity">
-            <RefreshCw className={`w-3.5 h-3.5 ${community.busy ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
+    <div>
+      <h1 className="coast-title">Activity</h1>
+      <div className="activity-tabs" role="tablist" aria-label="Community sections">
+        <button role="tab" aria-selected={!messages} onClick={() => setSection('feed')}>Feed</button>
+        <button role="tab" aria-selected={Boolean(messages)} disabled={!config} onClick={() => setSection('messages')}>Messages</button>
       </div>
-      <Notifications community={community} onOpenPost={(id) => setLocal({ id, n: Date.now() })} />
-      {community.error && <p className="text-xs text-bad">{community.error}</p>}
-      {target && !community.busy && community.feed.length > 0 && !community.feed.some((entry) => entry.id === target.id) && (
-        <p className="text-xs text-muted">That post is not in the latest posts. Refresh, or it may have been deleted.</p>
-      )}
-      {items.length === 0 && !community.busy && (
-        <div className="card p-4 space-y-2">
-          <p className="text-xs text-muted">{filter === 'mine' ? 'You have not posted yet.' : 'No activity yet.'} Finish a workout or log a run and it shows up here.</p>
-          <button onClick={() => void share()} disabled={sharing} className={`${button} bg-accent text-on-accent`}>{sharing ? 'Refreshing…' : 'Share my history'}</button>
+      {messages ? (
+        <div className="activity-messages"><DirectMessages config={messages} community={community} /></div>
+      ) : (
+        <div className="coast-columns activity-columns">
+          <div className="coast-stack">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1" role="group" aria-label="Filter activity">
+                {(['all', 'mine'] as const).map((value) => (
+                  <button key={value} onClick={() => setFilter(value)} aria-pressed={filter === value} className={`${button} ${filter === value ? 'bg-accent text-on-accent' : 'bg-sunk text-ink'}`}>{value === 'all' ? 'Everyone' : 'Mine'}</button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={community.refresh} disabled={community.busy} className={`${button} bg-sunk text-ink inline-flex items-center gap-1`} aria-label="Refresh activity">
+                  <RefreshCw className={`w-3.5 h-3.5 ${community.busy ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+            </div>
+            {community.error && <p className="text-xs text-bad">{community.error}</p>}
+            {target && !community.busy && community.feed.length > 0 && !community.feed.some((entry) => entry.id === target.id) && (
+              <p className="text-xs text-muted">That post is not in the latest posts. Refresh, or it may have been deleted.</p>
+            )}
+            {items.length === 0 && !community.busy && (
+              <div className="card p-4 space-y-2">
+                <p className="text-xs text-muted">{filter === 'mine' ? 'You have not posted yet.' : 'No activity yet.'} Finish a workout or log a run and it shows up here.</p>
+                <button onClick={() => void share()} disabled={sharing} className={`${button} bg-accent text-on-accent`}>{sharing ? 'Refreshing…' : 'Share my history'}</button>
+              </div>
+            )}
+            {items.map((item) => <Card key={item.id} item={item} community={community} me={me} focusSignal={target?.id === item.id ? target.n : undefined} />)}
+          </div>
+          <div className="coast-stack activity-access">
+            <Notifications community={community} onOpenPost={(id) => setLocal({ id, n: Date.now() })} />
+            <section className="card activity-account space-y-3">
+              <h2>Sharing</h2>
+              <p className="text-sm text-muted">You post as <strong className="text-ink">{memberName || 'your profile name'}</strong>. Your notes and individual sets stay private.</p>
+              {items.length > 0 ? <button onClick={() => void share()} disabled={sharing} className="btn-secondary w-full">{sharing ? 'Refreshing…' : 'Refresh shared history'}</button> : null}
+              <button onClick={() => { if (window.confirm('Sign out of the community? Your data stays on this phone.')) community.signOut(); }} className="btn-secondary w-full">Sign out{community.email ? ` (${community.email})` : ''}</button>
+            </section>
+          </div>
         </div>
       )}
-      {items.map((item) => <Card key={item.id} item={item} community={community} me={me} focusSignal={target?.id === item.id ? target.n : undefined} />)}
-      <div className="flex items-center justify-between pt-1">
-        {items.length > 0 ? <button onClick={() => void share()} disabled={sharing} className="text-xs text-muted underline">{sharing ? 'Refreshing…' : 'Refresh shared history'}</button> : <span />}
-        <button onClick={() => { if (window.confirm('Sign out of the community? Your data stays on this phone.')) community.signOut(); }} className="text-xs text-muted underline">Sign out{community.email ? ` (${community.email})` : ''}</button>
-      </div>
-    </section>
+    </div>
   );
 }

@@ -13,7 +13,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { LoggedExercise, LoggedSet, RunSession, SourceReference, UserProfile, WorkoutSession } from '../types';
 import { getDayPrescription } from '../engine/jnt2Engine';
 import { missingTrainingMaxes } from '../engine/sessionEngine';
-import { AlertTriangle, ArrowDown, ArrowUp, Check, ChevronDown, Footprints, Gauge, GripVertical, HelpCircle, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, CalendarPlus, Clock3, Dumbbell, Check, ChevronDown, Footprints, GripVertical, HelpCircle, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { priorContext } from '../engine/encouragement';
 import { useDialog } from '../lib/useDialog';
 import { warmupSets } from '../engine/warmup';
@@ -31,7 +31,8 @@ import { BATTERY_FLAIR } from '../lib/perks';
 import { CoachCard } from './CoachCard';
 import { fromDateKey, type NextWorkout } from '../engine/schedule';
 import type { CoachMessage } from '../engine/coach';
-import { currentWeekRunSummary, formatRunDistance } from '../engine/runs';
+import { SessionOutlook, RunningCard } from './TodayDashboard';
+import '../today.css';
 import { computeTotalVolume } from '../engine/achievements';
 import { liveMusclesForWorkout } from '../engine/muscles';
 import { AnatomyMap } from './AnatomyMap';
@@ -82,6 +83,8 @@ interface TodayTabProps {
   history: WorkoutSession[];
   runs: RunSession[];
   onLogRun: () => void;
+  onOpenProgram?: () => void;
+  onOpenProgress?: () => void;
 }
 
 function formatSources(refs: SourceReference[]): string {
@@ -119,6 +122,8 @@ export function TodayTab({
   history,
   runs,
   onLogRun,
+  onOpenProgram,
+  onOpenProgress,
 }: TodayTabProps) {
   const [showHelp, setShowHelp] = useState(false);
   // The weight the plate calculator is open for, or null when it is closed.
@@ -155,75 +160,81 @@ export function TodayTab({
   );
 
   if (!activeSession) {
-    const runSummary = currentWeekRunSummary(runs);
     const slot = next ?? { week: profile.currentWeek, day: profile.currentDay, date: '', reason: 'upcoming' as const };
     const prescription = getDayPrescription(slot.week, slot.day, profile);
     const missing = missingTrainingMaxes(prescription, profile);
     const done = !next && Boolean(profile.cycleCompleted);
     const whenText = !slot.date ? '' : slot.reason === 'today' ? 'Today' : slot.reason === 'missed' ? `Missed · was ${fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long' })}` : fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    const primary = prescription.exercises[0];
+    const title = primary.swappedFrom ? `Day ${slot.day} — ${primary.exerciseName}` : prescription.title;
     return (
-      <div className="space-y-4">
+      <div className="today-dashboard">
         {editor}
-        {streak && <WeekCard profile={profile} streak={streak} battery={battery ?? null} />}
-        {weekStrip}
-        {coach && onDismissCoach && <CoachCard message={coach} onDismiss={onDismissCoach} />}
-        <section className="card p-5  animate-slide-up">
-          <div className="flex justify-between items-start gap-3">
-            <div>
-              <span className="block text-xs uppercase font-extrabold tracking-widest text-accent-ink">Next scheduled session</span>
-              {whenText && <span className={`mt-0.5 block text-sm font-bold ${slot.reason === 'missed' ? 'text-bad' : 'text-ink-2'}`}>{whenText}</span>}
-              <h1 className="text-2xl sm:text-3xl font-black text-ink mt-1">{prescription.exercises[0]?.swappedFrom ? `Day ${slot.day} — ${prescription.exercises[0].exerciseName}` : prescription.title}</h1>
-              <p className="text-xs text-muted font-mono mt-1">Week {slot.week} of 12 · Day {slot.day} of 4</p>
-            </div>
-            <button onClick={() => setShowHelp(true)} className="shrink-0 self-start min-h-11 min-w-11 flex items-center justify-center rounded-xl bg-sunk text-ink-2" aria-label="Set notation help"><HelpCircle className="w-5 h-5" /></button>
-          </div>
+        <div className="today-intro">
+          <h1 className="coast-title">
+            {done ? 'Cycle complete.' : groupOfDay(slot.day) === 'legs' ? 'Lower body.' : 'Upper body.'}{' '}
+            <span className="text-accent-ink">{done ? 'All 12 weeks.' : primary.exerciseName}</span>
+          </h1>
+          <p className="coast-subtitle">{done ? 'Your finished cycle stays in history.' : `Week ${slot.week} of 12 · Day ${slot.day} of 4`}</p>
+        </div>
 
+        <SessionOutlook profile={profile} prescription={prescription} onOpenProgram={onOpenProgram} />
+        <section className="card today-plan">
+          <div className="today-split">
+            <h2>{done ? 'Next cycle' : 'Next scheduled session'}</h2>
+            {!done && onMoveNext && <button type="button" title="Move this workout" aria-label="Move this workout" onClick={onMoveNext}><CalendarPlus /> Move</button>}
+          </div>
           {done ? (
-            <div className="mt-4 space-y-3 p-3 rounded-2xl border border-ok/40 bg-ok/10 text-sm text-ok">
-              <p>Cycle complete. All 12 weeks are done. Nothing restarts on its own, so your finished cycle stays exactly as you left it.</p>
-              {onStartNewCycle && <button type="button" onClick={onStartNewCycle} className="btn-primary w-full">Start the next cycle</button>}
-            </div>
-          ) : missing.length > 0 ? (
-            <div role="alert" className="mt-4 p-3 rounded-2xl border border-bad/40 bg-bad/10 text-sm text-bad">
-              <strong className="block">Personal setup required</strong>
-              <span className="text-xs">Enter {missing.join(', ')} on the Program tab. Workbook example weights are never used as profile data.</span>
-            </div>
-          ) : null}
-
-          <div className="mt-5 flex gap-2">
-            <button disabled={done || missing.length > 0} onClick={() => onStartWorkout()} className="flex-1 min-h-14 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent font-black rounded-2xl uppercase tracking-wider active:scale-[0.98] transition">Start workout</button>
-            <button disabled={done} onClick={() => onSkipSession()} className="min-h-14 px-4 bg-sunk disabled:opacity-50 border border-line rounded-2xl text-xs font-bold">Skip</button>
-          </div>
-          {!done && customize}
-          {!done && onMoveNext && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <button type="button" onClick={onMoveNext} className="min-h-11 rounded-xl px-1 text-sm font-bold text-accent-ink underline underline-offset-2">Not today? Move this workout</button>
-              {missed > 0 && <span className="text-xs font-semibold text-bad">{missed} missed workout{missed === 1 ? '' : 's'}</span>}
-            </div>
+            <>
+              <p>Cycle complete. All 12 weeks are done. Nothing restarts on its own.</p>
+              {onStartNewCycle && <button type="button" onClick={onStartNewCycle} className="btn-primary">Start the next cycle</button>}
+            </>
+          ) : (
+            <>
+              <div className="today-next">
+                <span className="today-plan-icon"><Dumbbell size={24} aria-hidden /></span>
+                <div className="min-w-0">
+                  <strong>{title}</strong>
+                  <div className="today-when">
+                    {whenText && <span className={slot.reason === 'missed' ? 'text-bad' : ''}><Clock3 size={14} aria-hidden /> {whenText}</span>}
+                    {missed > 0 && <span className="text-bad">{missed} missed workout{missed === 1 ? '' : 's'}</span>}
+                  </div>
+                </div>
+              </div>
+              {missing.length > 0 && (
+                <div role="alert" className="p-3 rounded-xl border border-bad/40 bg-bad/10 text-sm text-bad">
+                  <strong className="block">Personal setup required</strong>
+                  <span className="text-xs">Enter {missing.join(', ')} on the Program tab. Workbook example weights are never used as profile data.</span>
+                </div>
+              )}
+              <div className="today-plan-actions">
+                <button type="button" disabled={missing.length > 0} onClick={() => onStartWorkout()} className="btn-primary"><Play size={16} aria-hidden /> Start workout</button>
+                <button type="button" onClick={() => onSkipSession()} className="btn-secondary">Skip</button>
+              </div>
+              {customize}
+            </>
           )}
         </section>
 
-        <section className="card overflow-hidden border-gold/40">
-          <div className="flex items-center justify-between gap-3 bg-gold/10 px-4 py-3">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gold/20 text-gold-ink"><Footprints className="h-5 w-5" aria-hidden /></span>
-              <div><p className="eyebrow">Supplemental training</p><h2 className="text-lg font-black">Running</h2></div>
-            </div>
-            <button type="button" onClick={onLogRun} className="min-h-11 rounded-xl bg-gold px-4 text-sm font-black text-ink">Log a run</button>
+        {weekStrip}
+        <section className="card today-goal">
+          <div className="today-split">
+            <h2>Weekly goal</h2>
+            {onOpenProgress && <button type="button" onClick={onOpenProgress}>History <ArrowUpRight /></button>}
           </div>
-          <div className="grid grid-cols-3 divide-x divide-line p-4 text-center">
-            <div><strong className="block font-mono text-2xl">{runSummary.count}</strong><span className="text-xs text-muted">This week</span></div>
-            <div><strong className="block font-mono text-2xl">{runSummary.distanceMeters > 0 ? formatRunDistance(runSummary.distanceMeters, runSummary.unit).split(' ')[0] : '—'}</strong><span className="text-xs text-muted">{runSummary.unit}</span></div>
-            <div><strong className="block font-mono text-2xl">{runSummary.count > 0 ? runSummary.averagePace.split(' ')[0] : '—'}</strong><span className="inline-flex items-center gap-1 text-xs text-muted"><Gauge className="h-3 w-3" aria-hidden />/{runSummary.unit}</span></div>
-          </div>
-          {runSummary.count === 0 && <p className="px-4 pb-4 text-center text-xs text-muted">Runs sit beside the four lifting days and never advance the program.</p>}
+          {streak && <WeekCard profile={profile} streak={streak} battery={battery ?? null} />}
+          {coach && onDismissCoach && <CoachCard message={coach} onDismiss={onDismissCoach} />}
         </section>
+        <RunningCard runs={runs} onLogRun={onLogRun} />
 
-        <section className="space-y-2">
-          <h2 className="px-1 text-xs uppercase tracking-wider font-bold text-muted">Workbook prescription</h2>
-          {prescription.exercises.map((slot) => (
-            <article key={slot.slotId} className={`bg-surface/80 border rounded-2xl p-4 ${slot.ambiguity ? 'border-accent/40' : 'border-line'}`}>
-              <div className="flex justify-between gap-3">
+        <section id="workbook-prescription" className="card today-prescription" tabIndex={-1}>
+          <div className="today-split">
+            <h2>Workbook prescription</h2>
+            <button type="button" onClick={() => setShowHelp(true)} aria-label="Set notation help"><HelpCircle />Notation</button>
+          </div>
+          <div className="today-rows">
+            {prescription.exercises.map((slot) => (
+              <article key={slot.slotId} className={`today-work border rounded-xl p-4 ${slot.ambiguity ? 'border-accent/40' : 'border-line'}`}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-black px-2 py-0.5 rounded bg-sunk text-accent-ink">{slot.tier}</span>
@@ -243,10 +254,10 @@ export function TodayTab({
                   {prescriptionSummary(slot, profile).map(line => <p key={line} className="text-xs text-muted mt-1">{line}</p>)}
                   {slot.ambiguity && <p className="text-xs text-accent-ink mt-2"><AlertTriangle className="inline w-3.5 h-3.5 mr-1" />{slot.ambiguity}</p>}
                 </div>
-              </div>
-              <SourceDetails refs={slot.sourceRefs} />
-            </article>
-          ))}
+                <SourceDetails refs={slot.sourceRefs} />
+              </article>
+            ))}
+          </div>
         </section>
 
         {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
@@ -262,36 +273,42 @@ export function TodayTab({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="session-view">
       {editor}
-      <section className="bg-surface border border-accent/40 rounded-3xl p-4 shadow-lg">
-        <div className="flex justify-between gap-3">
-          <div>
-            <span className="text-xs uppercase tracking-wider font-bold text-accent-ink">{activeSession.isEditingCompleted ? 'Editing completed history' : 'Workout in progress'}</span>
-            <h1 className="text-2xl font-black">{activeSession.workoutKind === 'custom' ? (activeSession.customName ?? 'Custom workout') : `Week ${activeSession.week} · Day ${activeSession.day}`}</h1>
-            <p className="text-xs text-muted mt-1">Autosaves after every set. Prescription and setup are snapshotted with this session.</p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <button type="button" onClick={onLogRun} className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-gold/20 text-gold-ink" aria-label="Log a run"><Footprints className="h-5 w-5" /></button>
-            <button onClick={() => setShowHelp(true)} className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-sunk" aria-label="Set notation help"><HelpCircle className="w-5 h-5" /></button>
-          </div>
+      <div className="session-intro">
+        <h1 className="coast-title">{activeSession.workoutKind === 'custom' ? (activeSession.customName ?? 'Custom workout') : <>Week {activeSession.week} <span className="text-accent-ink">· Day {activeSession.day}</span></>}</h1>
+        <div className="coast-subtitle">
+          <span>{activeSession.isEditingCompleted ? 'Editing completed history' : 'Workout in progress'}</span>
+          {currentSetId && <button type="button" className="session-jump" onClick={() => {
+            const target = document.querySelector<HTMLElement>('.session-log [data-current="true"]');
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: 'center' });
+          }}>Go to set <ArrowDown size={15} aria-hidden /></button>}
         </div>
-        {customize}
-      </section>
-      <SessionProgress session={activeSession} profile={profile} onToggleTimer={onToggleTimer} />
-
+      </div>
+      <aside className="session-monitor" aria-label="Workout overview">
+        <SessionProgress session={activeSession} profile={profile} onToggleTimer={onToggleTimer} />
+        <div className="card session-controls">
+          <div className="flex gap-2">
+            <button type="button" onClick={onLogRun} className="btn-secondary flex-1"><Footprints size={17} aria-hidden /> Log a run</button>
+            <button type="button" onClick={() => setShowHelp(true)} className="btn-secondary flex-1" aria-label="Set notation help"><HelpCircle size={17} aria-hidden /> Set guide</button>
+          </div>
+          {customize}
+          <p className="mt-3 text-xs text-muted">Sets save automatically with this workout’s prescription and equipment settings.</p>
+        </div>
+      </aside>
+      <div className="session-log">
       {activeSession.exercises.map((exercise, exerciseIndex) => {
         const inputKey = `${activeSession.sessionId}:${exercise.slotId}:${exercise.exerciseId}:${exercise.loadNotation}`;
         const accessory = isLowerAccessory(exercise.exerciseId);
         const prior = exercise.isExtra && accessory && exercise.loadNotation
           ? lastExtraSet(history.filter(s => s.profileId === activeSession.profileId), exercise.exerciseId, activeSession.settingsSnapshot.unit, exercise.loadNotation) : null;
         const isActive = exercise.sets.some((set) => set.setId === currentSetId);
-        const tierColor = exercise.tier === 'T1' ? 'var(--color-accent)' : exercise.tier.startsWith('T2') ? 'var(--color-ink-2, var(--color-ink))' : 'var(--color-muted, var(--color-line))';
         // An added exercise stays open so another set can always be added.
         const finished = !exercise.isExtra && exercise.sets.length > 0 && exercise.sets.every((set) => set.completed);
         if (finished && !reopened[exercise.slotId]) {
           return (
-            <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} className="bg-surface/60 border border-ok/40 rounded-2xl animate-pop">
+            <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} className="bg-surface border border-ok/40 rounded-2xl animate-pop">
               <button onClick={() => setReopened((value) => ({ ...value, [exercise.slotId]: true }))} aria-expanded={false} className="w-full min-h-12 px-4 flex items-center justify-between gap-3 text-left">
                 <span className="flex items-center gap-2 min-w-0 text-sm">
                   <Check className="w-4 h-4 text-ok shrink-0" />
@@ -304,7 +321,7 @@ export function TodayTab({
           );
         }
         return (
-        <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} style={{ '--tier-color': tierColor, transform: exerciseDrag?.key === exercise.slotId ? `translate(${exerciseDrag.dx}px, ${exerciseDrag.dy}px)` : undefined, zIndex: exerciseDrag?.key === exercise.slotId ? 45 : undefined, pointerEvents: exerciseDrag?.key === exercise.slotId ? 'none' : undefined } as React.CSSProperties} className={`exercise-card ${isActive ? 'exercise-card-active' : ''} ${exercise.manualLoadDecisionPending ? 'exercise-card-alert' : ''} ${exerciseDrag?.overDate === exercise.slotId ? 'ring-2 ring-accent' : ''}`}>
+        <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} style={{ transform: exerciseDrag?.key === exercise.slotId ? `translate(${exerciseDrag.dx}px, ${exerciseDrag.dy}px)` : undefined, zIndex: exerciseDrag?.key === exercise.slotId ? 45 : undefined, pointerEvents: exerciseDrag?.key === exercise.slotId ? 'none' : undefined } as React.CSSProperties} className={`exercise-card ${isActive ? 'exercise-card-active' : ''} ${exercise.manualLoadDecisionPending ? 'exercise-card-alert' : ''} ${exerciseDrag?.overDate === exercise.slotId ? 'ring-2 ring-accent' : ''}`}>
           <div className="exercise-head">
             <div className="mb-1 flex items-center justify-between gap-2">
               <p className="text-xs font-bold uppercase tracking-wider text-muted">{activeSession.workoutKind === 'custom' ? `Exercise ${exerciseIndex + 1} of ${programCount}` : exercise.isExtra ? 'Added by you' : `Exercise ${programExercises(activeSession).indexOf(exercise) + 1} of ${programCount}`}</p>
@@ -402,8 +419,9 @@ export function TodayTab({
       <section className="grid grid-cols-3 gap-2">
         <button onClick={onDiscardActiveWorkout} className="min-h-12 bg-surface border border-line rounded-2xl text-xs font-bold text-bad">Discard draft</button>
         <button onClick={() => setShowHelp(true)} className="min-h-12 bg-surface border border-line rounded-2xl text-xs font-bold">Notation</button>
-        <button onClick={onCompleteWorkout} className="min-h-12 bg-ok text-on-accent rounded-2xl text-xs font-black uppercase">{activeSession.isEditingCompleted ? 'Save edits' : 'Finish'}</button>
+        <button onClick={onCompleteWorkout} className="btn-primary px-1">{activeSession.isEditingCompleted ? 'Save edits' : 'Finish'}</button>
       </section>
+      </div>
       {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
       {addOpen && extras && <AddExerciseSheet history={history} existingIds={activeSession.exercises.flatMap(item => [item.exerciseId, item.exerciseName])} onAdd={extras.onAdd} onClose={() => setAddOpen(false)} />}
       <PlateCalculatorModal isOpen={plateTarget !== null} onClose={() => setPlateTarget(null)} targetWeight={plateTarget ?? 0} barbellWeight={activeSession.settingsSnapshot.barbellWeight} unit={activeSession.settingsSnapshot.unit} />
@@ -571,12 +589,12 @@ function WeekCard({ profile, streak, battery }: { profile: UserProfile; streak: 
       ? `Ready when you are, ${name}`
       : `${remaining} more to hit your weekly goal`;
   return (
-    <section className="animate-slide-up flex items-center gap-4 card p-4">
+    <div className="today-goal-row">
       <ProgressRing value={streak.weeklyCount} max={streak.weeklyGoal}>
-        <span className="font-mono text-sm font-black text-ink">{fmtCount(streak.weeklyCount)}/{streak.weeklyGoal}</span>
+        <span className="today-ring-count">{fmtCount(streak.weeklyCount)}/{streak.weeklyGoal}</span>
       </ProgressRing>
       <div className="min-w-0 flex-1">
-        <p className="font-black text-ink text-sm">{headline}</p>
+        <p className="text-ink font-semibold text-sm">{headline}</p>
         {battery && <p className="text-xs font-bold text-bad mt-0.5">The Battery until Monday. Last week: {fmtCount(battery.missedCount)} of {streak.weeklyGoal} sessions.</p>}
         <p className="text-xs text-muted mt-0.5">
           {streak.streakWeeks > 0
@@ -585,7 +603,7 @@ function WeekCard({ profile, streak, battery }: { profile: UserProfile; streak: 
         </p>
       </div>
       <Avatar profile={battery ? { ...profile, flair: BATTERY_FLAIR } : profile} size={44} />
-    </section>
+    </div>
   );
 }
 
@@ -593,8 +611,7 @@ function SessionProgress({ session, profile, onToggleTimer }: { session: Workout
   // The bar is about the program's own sets; extras the lifter adds don't move it.
   const sets = requiredExercises(session).flatMap((exercise) => exercise.sets);
   const done = sets.filter((set) => set.completed).length;
-  if (!sets.length) return null;
-  const pct = Math.round((done / sets.length) * 100);
+  const pct = sets.length ? Math.round((done / sets.length) * 100) : 0;
   const volume = computeTotalVolume(session);
   const muscles = liveMusclesForWorkout(session);
   const [now, setNow] = useState(() => Date.now());
@@ -603,17 +620,18 @@ function SessionProgress({ session, profile, onToggleTimer }: { session: Workout
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [session.timer?.runningSince]);
+  if (!sets.length) return null;
   const running = session.timer?.runningSince !== null;
   return (
     <>
-    <div className="sticky top-[calc(4.25rem+env(safe-area-inset-top))] z-20 rounded-2xl border border-accent/40 bg-surface/95 p-3 shadow-lg backdrop-blur">
-      <div className="grid grid-cols-3 gap-2" aria-label="Live workout statistics">
-        <div className="rounded-xl bg-sunk p-2 text-center"><span className="block text-[10px] font-bold uppercase text-muted">Volume</span><strong className="font-mono text-lg">{volume.toLocaleString()}</strong><span className="ml-1 text-xs text-muted">{session.settingsSnapshot.unit}</span></div>
-        <div className="rounded-xl bg-sunk p-2 text-center"><span className="block text-[10px] font-bold uppercase text-muted">Elapsed</span><strong className="font-mono text-lg">{formatWorkoutElapsed(workoutElapsedMs(session, now))}</strong></div>
-        <button type="button" onClick={onToggleTimer} className="rounded-xl bg-sunk p-2 text-center text-ink" aria-label={running ? 'Pause workout timer' : 'Resume workout timer'}><span className="block text-[10px] font-bold uppercase text-muted">Timer</span><span className="mt-0.5 inline-flex items-center gap-1 text-sm font-black">{running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'Pause' : 'Resume'}</span></button>
+    <div className="card session-stats">
+      <div className="session-totals" aria-label="Live workout statistics">
+        <div className="min-w-0"><span className="block text-xs font-medium text-muted">Volume</span><strong className="font-mono text-lg">{volume.toLocaleString()}</strong><span className="ml-1 text-xs text-muted">{session.settingsSnapshot.unit}</span></div>
+        <div className="min-w-0"><span className="block text-xs font-medium text-muted">Elapsed</span><strong className="font-mono text-lg">{formatWorkoutElapsed(workoutElapsedMs(session, now))}</strong></div>
+        <button type="button" onClick={onToggleTimer} className="rounded-xl bg-sunk p-2 text-center text-ink" aria-label={running ? 'Pause workout timer' : 'Resume workout timer'}><span className="block text-xs font-medium text-muted">Timer</span><span className="mt-0.5 inline-flex items-center gap-1 text-sm font-black">{running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'Pause' : 'Resume'}</span></button>
       </div>
       <div className="mt-3" role="progressbar" aria-valuemin={0} aria-valuemax={sets.length} aria-valuenow={done} aria-label="Sets completed">
-      <div className="flex justify-between text-xs font-bold uppercase tracking-wider text-muted mb-1">
+      <div className="flex justify-between text-xs font-semibold text-muted mb-1">
         <span>{done === sets.length ? 'All sets done — nice work!' : `${done} of ${sets.length} sets`}</span>
         <span className="font-mono">{pct}%</span>
       </div>
@@ -686,7 +704,7 @@ function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabl
   const problem = setInputProblem(load, reps);
   const canLog = !disabled && load !== '' && reps !== '' && problem === null;
   return (
-    <div ref={rootRef} className={`rounded-2xl p-3 border ${isCurrent ? 'bg-paper border-accent/70 ring-1 ring-accent/30' : 'bg-paper/40 border-line/70'} ${disabled ? 'opacity-50' : ''}`}>
+    <div ref={rootRef} tabIndex={-1} data-current={isCurrent} className={`log-set rounded-2xl p-3 border ${isCurrent ? 'bg-paper border-accent/70 ring-1 ring-accent/30' : 'bg-paper/40 border-line/70'} ${disabled ? 'opacity-50' : ''}`}>
       {isCurrent && <p className="mb-1 text-xs font-black uppercase tracking-wider text-accent-ink">Up next</p>}
       {context && <p className="mb-2 text-xs text-muted">{context}</p>}
       <div className="flex justify-between gap-2 items-center mb-2">
@@ -694,7 +712,7 @@ function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabl
         {onRemove && <button type="button" onClick={onRemove} className="min-h-9 rounded-lg px-2 text-xs font-bold text-muted underline underline-offset-2" aria-label={`Remove set ${setNumber}`}>Remove set</button>}
         {set.isAmrap && <span className="text-xs px-2 py-0.5 rounded bg-bad/10 text-bad">optional rep-out</span>}
       </div>
-      <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
+      <div className="set-inputs">
         <Stepper large={large} label={`Load (${unit})`} value={load} step={increment} onChange={setLoad} />
         <Stepper large={large} label="Achieved reps" value={reps} step={1} onChange={setReps} />
         <label className="text-xs uppercase font-bold text-muted">RIR<select disabled={set.customMode === 'failure'} value={set.customMode === 'failure' ? 0 : rir} onChange={(event) => setRir(Number(event.target.value))} className="block mt-1 min-h-10 bg-surface border border-line rounded-xl px-2 text-xs text-accent-ink disabled:opacity-60"><option value={0}>0</option><option value={1}>1</option><option value={2}>2</option><option value={3}>3+</option></select></label>
@@ -712,7 +730,7 @@ function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabl
         <p className="mt-2 text-xs font-semibold text-accent-ink">{set.suggested === 'tm' ? 'Suggested from your training max. Adjust to what you can do today.' : 'Suggested from last time. Adjust to what you can do today.'}</p>
       )}
       <div className="flex gap-2 mt-3">
-        <button disabled={!canLog} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-ok disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</button>
+        <button disabled={!canLog} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</button>
         {set.isAmrap && <button disabled={disabled || load === '' || (problem !== null && Number(load) < 0)} onClick={() => onLog(set.prescribedReps, Number(load), rir, true)} className="px-3 min-h-11 bg-sunk rounded-xl text-xs font-bold">Log prescribed reps, no AMRAP</button>}
       </div>
     </div>

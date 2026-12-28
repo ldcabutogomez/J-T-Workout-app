@@ -123,10 +123,10 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   const progress = isRunning ? Math.min(1, Math.max(0, secondsRemaining / Math.max(totalSeconds, secondsRemaining))) : 0;
 
   return (
-    <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-40">
+    <div className="coast-rest" data-open={isOpen} data-running={isRunning || restDone}>
       <div role="status" aria-live="polite" className="sr-only">{restDone ? 'Rest complete. Ready for the next set.' : ''}</div>
       {restDone && !isRunning && !isOpen && (
-        <div className="mb-2 rounded-2xl bg-ok px-3 py-2 text-right text-xs font-black text-on-accent shadow-lg animate-pop">Rest complete · ready for the next set</div>
+        <div className="rest-complete mb-2 rounded-2xl bg-ok px-3 py-2 text-right text-xs font-black text-on-accent shadow-lg animate-pop">Rest complete · ready for the next set</div>
       )}
       {isOpen ? (
         <div ref={panelRef} tabIndex={-1} role="dialog" aria-label="Rest timer" className="bg-surface border border-line/80 shadow-sm rounded-3xl p-4 w-72 text-ink animate-pop">

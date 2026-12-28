@@ -1,7 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ProfileSchedule, RunSession, UserProfile, WorkoutSession } from '../types';
-import { addMonths, fromDateKey, monthGrid, monthStartOf, rangeAgenda, WEEKDAY_LABELS, type AgendaItem, type DateKey } from '../engine/schedule';
+import { addDays, addMonths, mondayOf, fromDateKey, monthGrid, monthStartOf, rangeAgenda, WEEKDAY_LABELS, type AgendaItem, type DateKey } from '../engine/schedule';
 import { formatRunDistance, RUN_TYPE_LABELS, runDateKey } from '../engine/runs';
 
 interface MonthCalendarProps {
@@ -66,10 +66,16 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
   }, [runs]);
   const title = `${MONTH_NAMES[fromDateKey(month).getMonth()]} ${fromDateKey(month).getFullYear()}`;
   const thisMonth = monthStartOf(today);
+  const [fullMonth, setFullMonth] = useState(false);
+  const monday = mondayOf(selectedDate);
+  const select = (date: DateKey) => {
+    if (monthStartOf(date) !== month) onMonthChange(monthStartOf(date));
+    onSelectDate(date);
+  };
 
   const changeMonth = (next: DateKey) => {
-    onMonthChange(next);
-    onSelectDate(next);
+    setFullMonth(true);
+    select(next);
   };
 
   const label = (date: DateKey, items: AgendaItem[], dayRuns: RunSession[]) => {
@@ -83,24 +89,20 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
   };
 
   return (
-    <section className="card p-4" aria-labelledby="month-heading">
-      <div className="grid grid-cols-[2.75rem_1fr_2.75rem] items-center gap-2">
-        <button type="button" onClick={() => changeMonth(addMonths(month, -1))} aria-label="Previous month" className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-sunk text-ink"><ChevronLeft className="h-5 w-5" /></button>
-        <div className="text-center">
-          <h2 id="month-heading" className="text-xl font-black">{title}</h2>
-          <button type="button" onClick={() => { onMonthChange(thisMonth); onSelectDate(today); }} disabled={month === thisMonth && selectedDate === today} className="mt-0.5 text-xs font-bold text-accent-ink disabled:text-muted">Today</button>
+    <section className="card month-view" aria-labelledby="month-heading">
+      <div className="calendar-controls">
+        <h2 id="month-heading">{title}</h2>
+        <button type="button" onClick={() => changeMonth(addMonths(month, -1))} aria-label="Previous month"><ChevronLeft size={18} /></button>
+        <button type="button" onClick={() => select(today)} disabled={month === thisMonth && selectedDate === today} className="text-accent-ink">Today</button>
+        <button type="button" onClick={() => changeMonth(addMonths(month, 1))} aria-label="Next month"><ChevronRight size={18} /></button>
+      </div>
+      <div className={fullMonth ? 'month-grid' : 'month-grid phone-week'} role="grid" aria-label={`${title} training calendar`}>
+        <div className="calendar-weekdays" role="row">
+          {WEEKDAY_LABELS.map(name => <span key={name} role="columnheader">{name}</span>)}
         </div>
-        <button type="button" onClick={() => changeMonth(addMonths(month, 1))} aria-label="Next month" className="flex min-h-11 min-w-11 items-center justify-center rounded-full bg-sunk text-ink"><ChevronRight className="h-5 w-5" /></button>
-      </div>
-
-      <div className="mt-3 grid grid-cols-7 gap-1 text-center text-xs font-semibold uppercase text-muted" aria-hidden>
-        {WEEKDAY_LABELS.map((weekday) => <span key={weekday}>{weekday.slice(0, 1)}</span>)}
-      </div>
-      <div className="mt-1 space-y-1" role="grid" aria-label={`${title} training calendar`}>
         {rows.map((row) => (
-          <div key={row[0].date} role="row" className="grid grid-cols-7 gap-1">
-            {row.map((cell) => {
-              if (!cell.inMonth) return <span key={cell.date} role="gridcell" aria-hidden className="min-h-14" />;
+          <div key={row[0].date} role="row" className="calendar-week" data-selected-week={row[0].date === monday}>
+            {row.map((cell, index) => {
               const day = byDate.get(cell.date);
               const items = day?.items ?? [];
               const dayRuns = runsByDate.get(cell.date) ?? [];
@@ -110,6 +112,9 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
               const overflow = visibleItems.length + dayRuns.length - shownItems.length - shownRuns.length;
               const isSelected = cell.date === selectedDate;
               const isToday = cell.date === today;
+              const marked = shownItems[0];
+              const dayMark = marked ? marked.status === 'completed' ? 'Done' : marked.status === 'partial' ? 'Part' : 'Plan'
+                : shownRuns.length ? 'Run' : items.length ? '—' : 'Open';
               return (
                 <button
                   key={cell.date}
@@ -119,14 +124,35 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
                   aria-label={label(cell.date, items, dayRuns)}
                   aria-current={isToday ? 'date' : undefined}
                   aria-selected={isSelected}
-                  onClick={() => onSelectDate(cell.date)}
-                  className={`flex min-h-14 flex-col items-center justify-start gap-1 rounded-xl border pb-1 pt-1.5 transition-colors ${isSelected ? 'border-line bg-sunk' : 'border-transparent bg-transparent'}`}
+                  onClick={() => select(cell.date)}
+                  className={cell.inMonth ? 'calendar-day' : 'calendar-day outside'}
                 >
-                  <span className={`flex h-6 w-6 items-center justify-center rounded-full text-sm leading-none ${isToday ? 'border-2 border-accent font-black text-accent-ink' : 'font-semibold text-ink'}`}>{fromDateKey(cell.date).getDate()}</span>
-                  <span className="flex min-h-3 items-center justify-center gap-0.5" aria-hidden>
-                    {shownItems.map((item) => <span key={item.key} data-workout-dot data-family={liftFamily(item.lift)} data-state={item.status === 'completed' ? 'done' : item.status === 'partial' ? 'partial' : 'planned'} className={`h-3 w-3 rounded-full border-2 ${calendarDotClass(item)}`} />)}
-                    {shownRuns.map((run) => <span key={run.runId} data-run-dot data-state="done" className="h-3 w-3 rounded-full border-2 border-gold bg-gold" />)}
-                    {overflow > 0 && <span className="text-[9px] font-black leading-none text-muted">+{overflow}</span>}
+                  <span className="calendar-weekday" aria-hidden>{WEEKDAY_LABELS[index]}</span>
+                  <span className="date-index">{fromDateKey(cell.date).getDate()}</span>
+                  <span className="calendar-daymark" aria-hidden>{dayMark}</span>
+                  <span className="calendar-tags" aria-hidden>
+                    {shownItems.map((item) => (
+                      <span key={item.key} className={`event-tag ${item.status}`}>
+                        <span className="event-name">
+                          <span data-workout-dot data-family={liftFamily(item.lift)}
+                            data-state={item.status === 'completed' ? 'done' : item.status === 'partial' ? 'partial' : 'planned'}
+                            className={`event-dot rounded-full border-2 ${calendarDotClass(item)}`} />
+                          <strong>{item.lift}</strong>
+                        </span>
+                        <span>W{item.week} · Day {item.day}</span>
+                        <span className="capitalize">{STATUS_WORD[item.status]}</span>
+                      </span>
+                    ))}
+                    {shownRuns.map((run) => (
+                      <span key={run.runId} className="event-tag logged-run">
+                        <span className="event-name">
+                          <span data-run-dot data-state="done" className="event-dot rounded-full border-2 border-gold bg-gold" />
+                          <strong>{RUN_TYPE_LABELS[run.runType]} run</strong>
+                        </span>
+                        <span>{formatRunDistance(run.distanceMeters, run.distanceUnit)}</span>
+                      </span>
+                    ))}
+                    {overflow > 0 && <span className="calendar-overflow">+{overflow}</span>}
                   </span>
                 </button>
               );
@@ -134,8 +160,13 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
           </div>
         ))}
       </div>
+      <div className="week-controls">
+        {!fullMonth && <button type="button" aria-label="Show prior seven days" onClick={() => select(addDays(selectedDate, -7))}><ChevronLeft size={16} />Earlier</button>}
+        <button type="button" aria-expanded={fullMonth} onClick={() => setFullMonth(!fullMonth)}>{fullMonth ? 'Show selected week' : 'Show month'}</button>
+        {!fullMonth && <button type="button" aria-label="Show next seven days" onClick={() => select(addDays(selectedDate, 7))}>Later<ChevronRight size={16} /></button>}
+      </div>
 
-      <ul className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted" aria-label="Calendar key">
+      <ul className="calendar-legend flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted" aria-label="Calendar key">
         {(['squat', 'bench', 'deadlift', 'press'] as const).map((family) => (
           <li key={family} className="flex items-center gap-1"><span className={`h-3 w-3 rounded-full border-2 ${LIFT_STYLES[family].fill}`} aria-hidden />{LIFT_STYLES[family].label}</li>
         ))}

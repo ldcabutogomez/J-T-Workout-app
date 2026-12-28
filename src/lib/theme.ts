@@ -7,18 +7,18 @@ export const THEME_STORAGE_KEY = 'jnt2_color_theme';
  * Picker swatches and browser-chrome colors. The real palettes live in index.css; tests/themes.test.ts
  * checks that `paper` and `accent` here match them.
  */
-export const THEMES: Record<ColorTheme, { label: string; paper: string; accent: string }> = {
-  lavender: { label: 'Lavender', paper: '#f3eff9', accent: '#7b4fc4' },
-  blue: { label: 'Blue', paper: '#eef2f7', accent: '#1f5fbf' },
-  vermilion: { label: 'Vermilion', paper: '#f4f0e8', accent: '#d63d16' },
-  forest: { label: 'Forest', paper: '#eef4ee', accent: '#1f7a4a' },
-  rose: { label: 'Rose', paper: '#f9eff3', accent: '#b8265f' },
+export const THEMES: Record<ColorTheme, { label: string; paper: string; accent: string; darkAccent: string }> = {
+  lavender: { label: 'Lavender', paper: '#f3eff9', accent: '#7b4fc4', darkAccent: '#c5adff' },
+  blue: { label: 'Blue', paper: '#f4f7fa', accent: '#00677d', darkAccent: '#89e5ff' },
+  vermilion: { label: 'Vermilion', paper: '#f6f5f4', accent: '#d63d16', darkAccent: '#ff956e' },
+  forest: { label: 'Forest', paper: '#eef4ee', accent: '#1f7a4a', darkAccent: '#81e1b1' },
+  rose: { label: 'Rose', paper: '#f9eff3', accent: '#b8265f', darkAccent: '#ff9ac3' },
 };
 
 export const isColorTheme = (value: unknown): value is ColorTheme =>
   typeof value === 'string' && (COLOR_THEMES as readonly string[]).includes(value);
 
-/** Lauren and Luis start on their own themes; any other profile keeps the original vermilion. */
+/** Profiles saved before accent choices existed keep their original colors. */
 export function defaultThemeForId(profileId: string): ColorTheme {
   if (profileId === 'partner-1') return 'lavender';
   if (profileId === 'partner-2') return 'blue';
@@ -32,7 +32,6 @@ export function themeForProfile(profile: { id: string; colorTheme?: ColorTheme }
 /** Switches the whole app by changing which set of CSS variables is active. */
 export function applyTheme(theme: ColorTheme): void {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEMES[theme].paper);
   try {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
   } catch {
@@ -46,6 +45,8 @@ export function applyAppearance(profile: { id: string; colorTheme?: ColorTheme; 
   const requested = profile.appearanceMode ?? 'system';
   const dark = requested === 'dark' || (requested === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.mode = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#080b0f' : THEMES[theme].paper);
+  try { localStorage.setItem('jnt2_appearance', requested); } catch { /* Pre-paint hint only. */ }
   const seasonal = profile.seasonalTheme ?? 'none';
   if (seasonal === 'none') delete document.documentElement.dataset.seasonal;
   else document.documentElement.dataset.seasonal = seasonal;

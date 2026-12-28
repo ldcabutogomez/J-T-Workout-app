@@ -1,28 +1,31 @@
 @import "tailwindcss";
-@import "@fontsource/barlow/latin-400.css";
-@import "@fontsource/barlow/latin-500.css";
-@import "@fontsource/barlow/latin-600.css";
-@import "@fontsource/barlow/latin-700.css";
 @import "@fontsource/barlow-condensed/latin-500.css";
 @import "@fontsource/barlow-condensed/latin-600.css";
 @import "@fontsource/barlow-condensed/latin-700.css";
 
-/*
- * Warm paper + ink + vermilion. Every color in the app comes from these tokens.
- * tests/theme.test.ts checks the text/background pairs against WCAG contrast.
- */
+@import "./coast.css";
+@import "./training.css";
+@import "./secondary.css";
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+/* Corner's neutral surfaces keep each lifter's accent distinct from the status colors. */
 @theme {
-  --color-paper: #f4f0e8;
-  --color-surface: #fbf9f4;
-  --color-sunk: #ece6d9;
-  --color-line: #d9d2c3;
-
-  --color-ink: #1b1a17;
-  --color-ink-2: #3a3832;
-  --color-muted: #6b665b;
-
+  --color-paper: #f6f5f4;
+  --color-surface: #ffffff;
+  --color-sunk: #f0eeed;
+  --color-line: #dfdedb;
+  --color-ink: #18191c;
+  --color-ink-2: #38404a;
+  --color-muted: #5f6064;
   --color-accent: #d63d16;
-  --color-accent-ink: #b8340f;
+  --color-accent-ink: #ad3310;
   --color-on-accent: #ffffff;
 
   --color-ok: #2f6b4f;
@@ -32,21 +35,21 @@
   --color-gold: #c9962b;
   --color-gold-ink: #7d5a0c;
 
-  /* Avatar tile colors (each has white text that passes contrast). Not themed. */
+  /* Avatar tiles also serve as the calendar legend. */
   --color-violet: #7b4fc4;
   --color-cobalt: #1f5fbf;
   --color-clay: #9c5636;
   --color-teal: #2b6466;
 
-  --font-sans: "Barlow", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Barlow Condensed", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   /* Numerals read as a training log, not source code: condensed and tabular. */
-  --font-mono: "Barlow Condensed", "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Barlow Condensed", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
 
   --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
-  --radius-3xl: 0.875rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
 
   --animate-pop: pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
   --animate-slide-up: slide-up 0.35s ease-out both;
@@ -77,84 +80,96 @@
   }
 }
 
-/*
- * Per-profile themes. The @theme block above is the default (vermilion); these override only the
- * neutrals, text tones, and accent, so success/error/PR colors mean the same thing everywhere.
- * tests/theme.test.ts runs every contrast check against each theme.
- */
 :root[data-theme='lavender'] {
   --color-paper: #f3eff9;
-  --color-surface: #fbf9fe;
-  --color-sunk: #e9e2f4;
-  --color-line: #d5cbe6;
-  --color-ink: #231a33;
-  --color-ink-2: #3f3552;
-  --color-muted: #675c7b;
+  --color-surface: #ffffff;
+  --color-sunk: #efebf7;
+  --color-line: #ded8ea;
+  --color-ink: #201c2c;
+  --color-ink-2: #41394f;
+  --color-muted: #615973;
   --color-accent: #7b4fc4;
-  --color-accent-ink: #5e37a6;
+  --color-accent-ink: #6637b3;
 }
 
 :root[data-theme='blue'] {
-  --color-paper: #eef2f7;
-  --color-surface: #f9fbfd;
-  --color-sunk: #e0e7f0;
-  --color-line: #c9d4e2;
-  --color-ink: #101b2d;
-  --color-ink-2: #2c3a52;
-  --color-muted: #526176;
-  --color-accent: #1f5fbf;
-  --color-accent-ink: #174a98;
+  --color-paper: #f4f7fa;
+  --color-surface: #ffffff;
+  --color-sunk: #edf2f6;
+  --color-line: #d9e2e8;
+  --color-ink: #101820;
+  --color-ink-2: #324458;
+  --color-muted: #536273;
+  --color-accent: #00677d;
+  --color-accent-ink: #00677d;
 }
 
-/* Unlockable themes (see lib/perks.ts). */
 :root[data-theme='forest'] {
   --color-paper: #eef4ee;
-  --color-surface: #f8fbf8;
-  --color-sunk: #e0ebe1;
-  --color-line: #c8d9ca;
-  --color-ink: #14231a;
-  --color-ink-2: #2c4034;
-  --color-muted: #4f6657;
+  --color-surface: #ffffff;
+  --color-sunk: #eaf1ed;
+  --color-line: #d5e2d9;
+  --color-ink: #10241d;
+  --color-ink-2: #2c4138;
+  --color-muted: #4f655a;
   --color-accent: #1f7a4a;
-  --color-accent-ink: #17613a;
+  --color-accent-ink: #14603c;
 }
 
 :root[data-theme='rose'] {
   --color-paper: #f9eff3;
-  --color-surface: #fdf8fa;
-  --color-sunk: #f2e1e8;
-  --color-line: #e5ccd7;
-  --color-ink: #2b1520;
-  --color-ink-2: #4a2c39;
-  --color-muted: #7a4f61;
+  --color-surface: #ffffff;
+  --color-sunk: #f7ecf2;
+  --color-line: #ebdae4;
+  --color-ink: #281921;
+  --color-ink-2: #47353e;
+  --color-muted: #725364;
   --color-accent: #b8265f;
-  --color-accent-ink: #96194b;
+  --color-accent-ink: #971f50;
 }
 
 :root[data-mode='dark'] {
-  --color-paper: #111316;
-  --color-surface: #191c20;
-  --color-sunk: #24282e;
-  --color-line: #3b414a;
-  --color-ink: #f3f5f7;
-  --color-ink-2: #d3d8de;
-  --color-muted: #aab2bc;
+  --color-paper: #080b0f;
+  --color-surface: #101923;
+  --color-sunk: #1b2837;
+  --color-line: #334252;
+  --color-ink: #f7fbff;
+  --color-ink-2: #d7e4ef;
+  --color-muted: #d8e1eb;
   --color-accent-ink: var(--color-accent);
+  --color-on-accent: #101923;
+  --color-ok: #8ae5b3;
+  --color-warn: #ffca92;
+  --color-bad: #ff9d9d;
+  --color-gold: #ebbb65;
+  --color-gold-ink: #ffcf79;
+  --color-violet: #c5adff;
+  --color-cobalt: #9bbfff;
+  --color-clay: #f4ad89;
+  --color-teal: #76d8da;
+  color-scheme: dark;
 }
 
-:root[data-mode='dark'][data-theme='lavender'] { --color-accent: #b894f2; }
-:root[data-mode='dark'][data-theme='blue'] { --color-accent: #74a9f5; }
-:root[data-mode='dark'][data-theme='vermilion'] { --color-accent: #ff7655; }
-:root[data-mode='dark'][data-theme='forest'] { --color-accent: #66c895; }
-:root[data-mode='dark'][data-theme='rose'] { --color-accent: #ed78a7; }
+:root[data-mode='dark'][data-theme='vermilion'] { --color-accent: #ff956e; }
+:root[data-mode='dark'][data-theme='lavender'] { --color-accent: #c5adff; }
+:root[data-mode='dark'][data-theme='blue'] { --color-accent: #89e5ff; }
+:root[data-mode='dark'][data-theme='forest'] { --color-accent: #81e1b1; }
+:root[data-mode='dark'][data-theme='rose'] { --color-accent: #ff9ac3; }
 
-:root[data-seasonal='halloween'] { --color-accent: #e66a13; --color-gold: #f0a525; }
-:root[data-seasonal='winter'] { --color-accent: #397dcc; --color-gold: #a9d9ef; }
-:root[data-seasonal='valentine'] { --color-accent: #cc2f68; --color-gold: #e690ad; }
+:root[data-seasonal] { --color-accent-ink: var(--color-accent); }
+:root[data-seasonal='halloween'] { --color-accent: #a94605; --color-gold: #ca8627; }
+:root[data-seasonal='winter'] { --color-accent: #245faa; --color-gold: #538dad; }
+:root[data-seasonal='valentine'] { --color-accent: #b3265f; --color-gold: #c9819a; }
+:root[data-mode='dark'][data-seasonal='halloween'] { --color-accent: #ffac66; --color-gold: #f0a525; }
+:root[data-mode='dark'][data-seasonal='winter'] { --color-accent: #9dcaff; --color-gold: #a9d9ef; }
+:root[data-mode='dark'][data-seasonal='valentine'] { --color-accent: #ff9cbe; --color-gold: #e690ad; }
 
 @layer base {
   html {
-    color-scheme: light dark;
+    color-scheme: light;
+    font-variant-numeric: tabular-nums;
+    scroll-padding-block: 1.5rem calc(8rem + env(safe-area-inset-bottom));
+    background: var(--color-paper);
   }
 
   body {
@@ -174,10 +189,9 @@
     :where(input, select, textarea) { font-size: 16px !important; }
   }
 
-  h1, h2, h3, .font-display {
-    font-family: var(--font-display);
-    font-weight: 700;
-    letter-spacing: 0.005em;
+  h1, h2, h3 {
+    font-weight: 650;
+    letter-spacing: -0.029em;
   }
 
   .font-mono, .tnum {
@@ -198,7 +212,10 @@
 
 /* Shared building blocks, so screens stay consistent without repeating class strings. */
 @utility card {
-  @apply bg-surface border border-line rounded-3xl;
+  @apply rounded-3xl border;
+  background: var(--glass);
+  border-color: var(--rim);
+  box-shadow: inset 0 1px 0 #ffffff08, 0 6px 24px #040c1617;
 }
 
 @utility card-inset {
@@ -211,10 +228,7 @@
 
 @utility btn-primary {
   @apply btn bg-accent text-on-accent disabled:bg-sunk disabled:text-muted;
-  font-family: var(--font-display);
-  font-size: 1.0625rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 620;
 }
 
 @utility btn-secondary {
@@ -226,7 +240,8 @@
 }
 
 @utility field {
-  @apply min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink;
+  @apply min-h-11 w-full rounded-xl border bg-surface px-3 text-sm text-ink;
+  border-color: var(--control);
 }
 
 @utility eyebrow {
@@ -264,21 +279,20 @@ button:not(:disabled):active, [role="tab"]:active, summary:active {
   transition: transform 60ms ease-out;
 }
 
-/* Workout exercise blocks: each reads as its own framed card with a tier-coloured edge. */
+/* The active exercise uses the profile accent, even after a swap. */
 @utility exercise-card {
-  @apply relative overflow-hidden rounded-3xl border-2 border-line bg-surface p-4 pl-5 space-y-3 shadow-md opacity-85;
-  border-left-width: 6px;
-  border-left-color: var(--tier-color, var(--color-line));
+  @apply relative overflow-hidden rounded-3xl border p-4 space-y-3;
+  background: var(--glass);
+  border-color: var(--rim);
 }
 @utility exercise-card-active {
-  @apply border-accent/70 ring-2 ring-accent/25 opacity-100;
-  border-left-color: var(--tier-color, var(--color-accent));
+  @apply border-accent;
 }
 @utility exercise-card-alert {
-  @apply border-bad/50 opacity-100;
+  @apply border-bad;
 }
 @utility exercise-head {
-  @apply -mx-4 -mt-4 mb-1 -ml-5 pl-5 pr-4 py-3 bg-sunk border-b-2 border-line;
+  @apply border-b border-line pb-3;
 }
 
 @media (prefers-reduced-motion: reduce) {
