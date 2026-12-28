@@ -45,14 +45,15 @@ export const requiredExercises = (session: Pick<WorkoutSession, 'exercises'> & {
 
 /**
  * The set that stands for an exercise in PRs, "last time" and records. A program lift uses its first logged
- * RM or test set, as always. An extra has only straight sets, so its heaviest logged set stands for it (ties go
+ * RM or test set. An extra or custom straight-set lower replacement uses its heaviest logged set (ties go
  * to more reps). `usable` is the caller's own test of a logged set (completed, reps and load present, ...).
  */
 export function findTopSet(exercise: LoggedExercise, usable: (set: LoggedSet) => boolean): LoggedSet | undefined {
   const candidates = exercise.sets.filter(usable);
-  if (!isExtra(exercise)) return candidates.find((set) => set.type === 'rm_target' || set.type === 'test');
-  // A failed accessory attempt stays in the log but cannot set a record.
   const lower = isLowerAccessory(exercise.exerciseId);
+  const manual = lower && exercise.swappedFrom && exercise.sets[0]?.type === 'straight';
+  if (!isExtra(exercise) && !manual) return candidates.find((set) => set.type === 'rm_target' || set.type === 'test');
+  // A failed accessory attempt stays in the log but cannot set a record.
   return candidates
     .filter((set) => set.type === 'straight' && (!lower || (set.actualReps ?? 0) > 0))
     .sort((a, b) => (b.load ?? 0) - (a.load ?? 0) || (b.actualReps ?? 0) - (a.actualReps ?? 0))[0];

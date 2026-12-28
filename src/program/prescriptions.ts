@@ -11,7 +11,7 @@ import type {
   WorkoutSession,
 } from '../types';
 import { slug } from '../lib/slug';
-import { resolveDaySwaps, swapConflict, swapKey } from './swapOptions';
+import { getSwapOptions, resolveDaySwaps, swapConflict, swapKey, type SwappableSlot } from './swapOptions';
 
 type WeekColumns = { exercise: string; weight: string; reps: string; sets: string };
 
@@ -544,16 +544,18 @@ export function getOriginalDayPrescription(week: number, day: number): DayPrescr
   };
 }
 
+function withCustomName(slot: ExerciseSlotPrescription, names: UserProfile['exerciseCustomizations']) {
+  const customName = names?.[slot.slotId]?.trim();
+  if (customName && slot.loadBasis?.kind === 'user_selected' && slot.tier !== 'T1') {
+    return { ...slot, exerciseName: customName, exerciseId: `custom-${slug(customName)}` };
+  }
+  return slot;
+}
+
 export function getDayPrescription(week: number, day: number, profile?: UserProfile): DayPrescription {
   const original = getOriginalDayPrescription(week, day);
   if (!profile?.exerciseCustomizations && !profile?.exerciseSwaps) return original;
-  const customized = original.exercises.map((slot) => {
-    const customName = profile.exerciseCustomizations?.[slot.slotId]?.trim();
-    if (customName && slot.loadBasis?.kind === 'user_selected' && slot.tier !== 'T1') {
-      return { ...slot, exerciseName: customName, exerciseId: `custom-${slug(customName)}` };
-    }
-    return slot;
-  });
+  const customized = original.exercises.map(slot => withCustomName(slot, profile.exerciseCustomizations));
   // A customized slot keeps its custom name; swaps are settled together so no two end up on the same exercise.
   const isCustom = (slot: { exerciseId: string }) => slot.exerciseId.startsWith('custom-');
   return { ...original, exercises: resolveDaySwaps(customized, profile.exerciseSwaps, isCustom) };
@@ -562,14 +564,15 @@ export function getDayPrescription(week: number, day: number, profile?: UserProf
 /** Only this slot can move mid-workout. Future preferences may differ from the exercises already on screen. */
 export function getActiveSwap(session: WorkoutSession, exercise: LoggedExercise, swaps: UserProfile['exerciseSwaps']) {
   const { slotId } = exercise;
-  const original = getOriginalDayPrescription(session.week, session.day).exercises.find(item => item.slotId === slotId);
+  const program = getOriginalDayPrescription(session.week, session.day).exercises.find(item => item.slotId === slotId);
+  const original = program && withCustomName(program, session.settingsSnapshot.exerciseCustomizations);
   if (!original?.setCount || original.exerciseId !== (exercise.swappedFrom ?? exercise).exerciseId) {
     throw new Error('Only a programmed work or test exercise can be swapped.');
   }
   const [slot] = resolveDaySwaps([original], swaps);
   if (slot.swapReview) throw new Error(slot.swapReview.detail);
   const others = session.exercises.filter(other => other.slotId !== slotId);
-  const conflict = swapConflict(slot.exerciseId, others, !slot.swappedFrom);
+  const conflict = swapConflict(slot, others, !slot.swappedFrom);
   if (conflict) throw new Error(conflict);
   return { slot, key: swapKey(slotId, original.exerciseId) };
 }
@@ -577,6 +580,13 @@ export function getActiveSwap(session: WorkoutSession, exercise: LoggedExercise,
 export const PRESCRIPTION_DATASET: DayPrescription[] = Array.from({ length: 12 }, (_, weekIndex) =>
   Array.from({ length: 4 }, (_, dayIndex) => getOriginalDayPrescription(weekIndex + 1, dayIndex + 1)),
 ).flat();
+
+/** Show the same choices before starting and after the workout is snapshotted. */
+export function getWorkoutSwapOptions(week: number, day: number, slot: SwappableSlot, siblings: SwappableSlot[]) {
+  const program = PRESCRIPTION_DATASET.find(item => item.week === week && item.dayNumber === day)
+    ?.exercises.find(item => item.slotId === slot.slotId);
+  return getSwapOptions(slot, siblings, program);
+}
 
 export const WORKBOOK_AMBIGUITIES = [
   {

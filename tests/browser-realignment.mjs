@@ -226,15 +226,30 @@ try {
   const download = page.waitForEvent('download');
   await tap('Export');
   const saved = await download;
+  const exported = await saved.path();
+  const undoImport = button('Undo last replace-all import');
+  page.on('dialog', d => d.accept());
+  const importExported = async () => {
+    await page.locator('input[accept*="json"]').setInputFiles(exported);
+    await page.getByText(/Imported 2 profiles/).waitFor();
+  };
+
+  // Replacing even identical records must retire the old schedule undo.
+  await button('Undo realignment').waitFor();
+  await importExported();
+  await button('Undo realignment').waitFor({ state: 'detached' });
+  await undoImport.tap();
+  await page.getByText('Previous local workouts and settings restored.').waitFor();
+  await undoImport.waitFor({ state: 'detached' });
+  assert.deepEqual(await read(), after);
   await preview(true);
   await tap('Confirm undo');
   await page.getByText('Previous schedule restored.').waitFor();
   assert.deepEqual(await read(), before);
+  console.log('PASS identical backup retires schedule undo, undoing the import restores that option and both undos restore exact rows');
   console.log('PASS offline correction, exact preserved rows across browser restart, Today, Program and durable undo');
 
-  page.on('dialog', d => d.accept());
-  await page.locator('input[accept*="json"]').setInputFiles(await saved.path());
-  await page.getByText(/Imported 2 profiles/).waitFor();
+  await importExported();
   const restored = await read();
   assert.deepEqual(restored.profiles[0].schedule, changed.schedule);
   assert.deepEqual(restored.profiles[0].lowerAccessories, mine.lowerAccessories);

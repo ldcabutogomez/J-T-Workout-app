@@ -24,7 +24,7 @@ import {
   undoSet,
 } from './engine/sessionEngine';
 import { findAllComparableResults, generateSessionEncouragement, isVerifiedCycleComplete } from './engine/encouragement';
-import { exerciseNameFor, swapKey } from './program/swapOptions';
+import { exerciseNameFor, lowerSwapId, swapKey } from './program/swapOptions';
 import { BADGES, computeHighlights, computeStreak, evaluateBadges, evaluateDuoBadges, newlyUnlocked } from './engine/achievements';
 import { levelBadges, levelFor } from './engine/xp';
 import { batteryDebuff } from './engine/debuff';
@@ -36,7 +36,7 @@ import { historyForCycle, profileCycleId } from './engine/cycles';
 import { Onboarding } from './components/Onboarding';
 import { StorageRecovery } from './components/StorageRecovery';
 import { exportTextFile } from './lib/exportFile';
-import { backupDue, clearImportSnapshot, lastBackupAt, loadImportSnapshot, recordBackup, saveImportSnapshot, snoozeBackupNudge } from './lib/backupStatus';
+import { backupDue, lastBackupAt, recordBackup, snoozeBackupNudge } from './lib/backupStatus';
 import { UpdateCard } from './components/UpdateCard';
 import { useAppUpdate } from './lib/appUpdate';
 import { ACTIVITY_PREVIEW, useMockCommunity } from './dev/mockCommunity';
@@ -115,6 +115,7 @@ export default function App() {
   const [onboardingStarted, setOnboardingStarted] = useState(false);
   const [newCycleOpen, setNewCycleOpen] = useState(false);
   const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [canUndoImport, setCanUndoImport] = useState(false);
   const [backupAt, setBackupAt] = useState<number | null>(() => lastBackupAt());
   const [backupNudgeHidden, setBackupNudgeHidden] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'idle' });
@@ -704,7 +705,7 @@ export default function App() {
       const current = activeSessionRef.current;
       await saveWorkoutUpdate(updatedProfile, current, current && swapExercise(current, slotId, updatedProfile, history));
       haptic('select');
-      const name = alternativeId ? exerciseNameFor(alternativeId) : undefined;
+      const name = alternativeId ? exerciseNameFor(lowerSwapId(alternativeId) ?? alternativeId) : undefined;
       showToast(name ? `Swapped to ${name}` : 'Back to the program exercise');
     } catch (error) {
       showBanner((error as Error).message, true);
@@ -767,10 +768,16 @@ export default function App() {
       return false;
     }
   };
-  const handleCustomize = async (change: AccessoryChange) => {
+  const handleCustomize = async (change: AccessoryChange, selected?: Slot) => {
     if (!profile || !historyReady) throw new Error('Wait for this lifter’s history to load.');
     const current = activeSessionRef.current;
-    const slot = current ?? nextSlot;
+    const slot = selected ?? current ?? nextSlot;
+    if (selected && current && (selected.week !== current.week || selected.day !== current.day)) {
+      throw new Error('Finish your current workout before starting another.');
+    }
+    if (selected && !current && doneSlots(cycleHistory).has(`W${selected.week}D${selected.day}`)) {
+      throw new Error('This workout is already in your history.');
+    }
     if (!slot || (current && (current.profileId !== profile.id || current.isEditingCompleted || current.workoutKind === 'custom'))) {
       throw new Error('Open a lower-body workout first.');
     }
@@ -1134,21 +1141,53 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (tab !== 'settings') return;
+    let mounted = true;
+    void dbService.hasImportUndo().then(available => {
+      if (mounted) setCanUndoImport(available);
+    }).catch(() => { if (mounted) setCanUndoImport(false); });
+    return () => { mounted = false; };
+  }, [tab, profiles]);
+
   const refreshAfterImport = async () => {
-    const refreshed = await dbService.getProfiles();
-    setProfiles(refreshed);
-    if (profile && refreshed.some((item) => item.id === profile.id)) {
-      const [active, records, runRecords] = await Promise.all([
-        dbService.getActiveSession(profile.id),
-        dbService.getSessionHistory(profile.id, true),
-        dbService.getRunHistory(profile.id),
-      ]);
-      workout.adopt(active);
-      setHistoryReady(true);
-      setHistory(records);
-      setRuns(runRecords);
+    // The transaction has committed. If reloading fails, prefer a fresh read over
+    // letting stale UI write to the restored store or prompting a second import.
+    try {
+      const refreshed = await dbService.getProfiles();
+      if (profile && refreshed.some(item => item.id === profile.id)) {
+        const [active, records, runRecords] = await Promise.all([
+          dbService.getActiveSession(profile.id),
+          dbService.getSessionHistory(profile.id, true),
+          dbService.getRunHistory(profile.id),
+        ]);
+        workout.adopt(active);
+        setHistoryReady(true);
+        setHistory(records);
+        setRuns(runRecords);
+      } else {
+        workout.adopt(null);
+        setHistoryReady(false);
+        setHistory([]);
+        setRuns([]);
+      }
+      setPartnerHistory({});
+      setProfiles(refreshed);
+    } catch {
+      setInitError('The import was saved, but this screen could not reload it. Retry opening the saved records.');
     }
-    // An import never changes who owns this phone; if their profile is gone, the chooser asks again.
+  };
+
+  const restoreBackup = async (file?: string) => {
+    if (workout.busy.current) return { success: false, message: 'Wait for the workout to save before importing.' };
+    return workout.transition(async () => {
+      let result = file === undefined ? await dbService.undoImport() : await dbService.importBackup(file);
+      if (result.replace && window.confirm(result.message + '\n\nReplace all profiles, workout history, drafts and runs on this device? A local copy will be kept for Undo.')) {
+        result = await result.replace();
+      }
+      if (result.success) await refreshAfterImport();
+      return result;
+    });
   };
 
   const chooseUser = (profileId: string) => {
@@ -1276,7 +1315,8 @@ export default function App() {
           <div className="space-y-4">
             {schedule && <TrainingCalendar schedule={schedule} profile={profile ?? undefined} history={cycleHistory} runs={runs} today={today} onMove={handleMoveWorkout} onOpenMove={setMoveSlot} onCatchUp={handleCatchUp} />}
             {profile && <CustomWorkouts profile={profile} activeWorkout={Boolean(activeSession) || workout.saving} onSave={(updated) => void updateProfile(updated)} onStart={(template) => void startCustomWorkout(template)} />}
-            <ProgramTab profile={profile} onUpdateProfile={updateProfile} />
+            <ProgramTab profile={profile} onUpdateProfile={updateProfile} activeSession={activeSession}
+              history={history} cycleHistory={cycleHistory} onCustomize={historyReady ? handleCustomize : undefined} />
           </div>
         )}
         {tab === 'progress' && <ProgressTab profile={profile} history={history} runs={runs} onEditSession={editCompletedSession} onDeleteRun={(id) => void handleDeleteRun(id)} onDeleteSession={async (id, demo) => {
@@ -1304,27 +1344,11 @@ export default function App() {
           if (workout.busy.current) return showBanner('Wait for the workout to save before exporting.', true);
           try {
             const outcome = await exportTextFile(`jnt2-backup-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportBackup());
-            if (outcome !== 'cancelled') { recordBackup(); setBackupAt(Date.now()); showToast(outcome === 'shared' ? 'Backup shared' : 'Backup saved'); }
+            if (outcome !== 'cancelled') { recordBackup(); setBackupAt(Date.now()); showToast(outcome === 'shared' ? 'Backup shared' : 'Backup download started'); }
           } catch (error) { showBanner((error as Error).message, true); }
-        }} onImportBackup={async (json, replace) => {
-          if (workout.busy.current) return { success: false, message: 'Wait for the workout to save before importing.' };
-          return workout.transition(async () => {
-            // A replace-all import overwrites what is here, so keep a copy of it first and offer to restore it.
-            if (replace) { try { saveImportSnapshot(await dbService.exportBackup()); } catch { /* the import itself still validates */ } }
-            const result = await dbService.importBackup(json, replace ? 'replace-all' : 'reject-duplicates');
-            if (result.success) await refreshAfterImport();
-            return result;
-          });
-        }} backupInfo={{ persisted, lastBackupAt: backupAt, canRestore: Boolean(loadImportSnapshot()), onRestore: async () => {
-          if (workout.busy.current) return { success: false, message: 'Wait for the workout to save before restoring.' };
-          const snapshot = loadImportSnapshot();
-          if (!snapshot) return { success: false, message: 'There is no earlier copy to restore.' };
-          return workout.transition(async () => {
-            const result = await dbService.importBackup(snapshot, 'replace-all');
-            if (result.success) { clearImportSnapshot(); await refreshAfterImport(); }
-            return result;
-          });
-        } }} />}
+        }} onImportBackup={restoreBackup} backupInfo={{
+          persisted, lastBackupAt: backupAt, canRestore: canUndoImport, onRestore: () => restoreBackup(),
+        }} />}
         {tab === 'verify' && <VerificationTab />}
       </main>
 

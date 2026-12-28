@@ -21,7 +21,11 @@ export function prescriptionSummary(slot: ExerciseSlotPrescription, profile: Use
   if (!first) return slot.notes ? [slot.notes] : [];
   const lines: string[] = [];
   if (first.type === 'straight') {
-    lines.push(`${sets.length} × ${first.prescribedReps} at ${loadDescription(first, slot, profile)}`);
+    const load = loadDescription(first, slot, profile);
+    if (slot.swappedFrom && first.loadBasis.kind === 'user_selected') {
+      return [`Custom replacement for ${slot.swappedFrom.exerciseName}`, `${sets.length} × ${first.prescribedReps} straight sets · ${load}`];
+    }
+    lines.push(`${sets.length} × ${first.prescribedReps} at ${load}`);
   } else {
     lines.push(`${first.prescribedReps}RM ${first.type === 'test' ? 'test' : 'attempt'} · choose your load`);
     const next = sets[1];

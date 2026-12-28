@@ -10,6 +10,7 @@ interface BeforeInstallPromptEvent extends Event {
 export function MobileInstallGate({ hasData, onExport }: { hasData: boolean; onExport: () => Promise<void> }) {
   const [prompt, setPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState('');
   const apple = isAppleMobile();
 
   useEffect(() => {
@@ -20,7 +21,10 @@ export function MobileInstallGate({ hasData, onExport }: { hasData: boolean; onE
 
   const exportData = async () => {
     setExporting(true);
-    try { await onExport(); } finally { setExporting(false); }
+    setError('');
+    try { await onExport(); }
+    catch (reason) { setError((reason as Error).message || 'The backup could not be created.'); }
+    finally { setExporting(false); }
   };
 
   return (
@@ -35,6 +39,7 @@ export function MobileInstallGate({ hasData, onExport }: { hasData: boolean; onE
           <div className="alert-warn mt-4">
             <strong className="block">You already have browser data</strong>
             <p className="mt-1 text-xs">Export it now. After opening the Home Screen app, choose Import existing backup before creating a new profile.</p>
+            {error && <p role="alert" className="mt-2 text-sm text-bad">{error}</p>}
             <button type="button" disabled={exporting} onClick={() => void exportData()} className="btn-secondary mt-3 w-full"><DatabaseBackup className="h-4 w-4" />{exporting ? 'Preparing backup…' : 'Export browser backup'}</button>
           </div>
         )}

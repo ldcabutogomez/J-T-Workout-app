@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Plus, X } from 'lucide-react';
 import { useDialog } from '../lib/useDialog';
@@ -20,6 +20,8 @@ interface Props {
   history: WorkoutSession[];
   onChange: (change: AccessoryChange) => Promise<void>;
   onClose: () => void;
+  initialExercise?: LowerId;
+  showStartSlot?: boolean;
 }
 
 const labels: Record<AccessoryEquipment, string> = {
@@ -29,12 +31,73 @@ const labels: Record<AccessoryEquipment, string> = {
   machine_stack: 'Machine · resistance',
 };
 
+function matchesId(id: LowerId, exercise: Props['programmed'][number]) {
+  return canonicalExtraId(exercise.exerciseId) === id || canonicalExtraId(exercise.exerciseName) === id;
+}
+
+const shortcuts = [
+  { id: 'hip-thrust', label: 'Hip Thrust', detail: 'Glutes' },
+  { id: 'romanian-deadlift', label: 'RDL', detail: 'Romanian Deadlift' },
+] as const;
+
+type Selection = 'all' | LowerId;
+type Controls = Pick<Props, 'active' | 'programmed' | 'profile' | 'day'> & { blockedReason?: string };
+
+/** Optional exercises are available independently of the day's programmed swap groups. */
+export function AccessoryButtons({ active, programmed, profile, day, onOpen, blockedReason }: Controls & {
+  onOpen: (selection: Selection) => void;
+}) {
+  return (
+    <div role="group" aria-label="Optional lower-body exercises" className="mt-3 border-t border-line pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <span className="eyebrow">Optional work</span>
+        <button type="button" disabled={!!blockedReason} onClick={() => onOpen('all')}
+          className="min-h-11 text-sm font-bold text-accent-ink underline underline-offset-2 disabled:opacity-60">Customize Workout</button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {shortcuts.map(({ id, label, detail }) => {
+          const selected = (active?.exercises ?? programmed).some(exercise => matchesId(id, exercise));
+          const planned = !active && profile.lowerAccessories?.some(plan => plan.exerciseId === id && plan.day === day);
+          const status = selected ? 'In workout' : planned ? 'Planned' : '';
+          const Icon = status ? Check : Plus;
+          return (
+            <button key={id} type="button" disabled={!!blockedReason} onClick={() => onOpen(id)}
+              className="min-h-14 rounded-xl border border-accent/40 bg-sunk px-1 py-2 text-accent-ink disabled:opacity-60">
+              <span className="flex items-center justify-center gap-1 text-sm font-bold">
+                <Icon aria-hidden size={15} className="shrink-0" />{status ? label : 'Add ' + label}
+              </span>
+              <span className="block text-xs text-ink-2">{status || detail}</span>
+            </button>
+          );
+        })}
+      </div>
+      {blockedReason && <p className="mt-2 text-sm text-muted">{blockedReason}</p>}
+    </div>
+  );
+}
+
+/** The workbook browser can start the displayed day even if it is not today's next slot. */
+export function AccessoryLauncher({ blockedReason, ...props }: Omit<Props, 'onClose'> & { blockedReason?: string }) {
+  const [selection, setSelection] = useState<Selection | null>(null);
+  return <>
+    <AccessoryButtons {...props} blockedReason={blockedReason} onOpen={setSelection} />
+    {selection && !blockedReason && <AccessorySheet {...props} showStartSlot
+      initialExercise={selection === 'all' ? undefined : selection} onClose={() => setSelection(null)} />}
+  </>;
+}
+
 export function AccessorySheet(props: Props) {
   const { profile, day, week, active, programmed, onClose } = props;
-  const [open, setOpen] = useState<LowerId | null>(null);
+  const [open, setOpen] = useState<LowerId | null>(props.initialExercise ?? null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ text: string; error?: boolean }>();
   const ref = useDialog({ onClose: () => { if (!busy) onClose(); } });
+  useEffect(() => {
+    if (!open) return;
+    const trigger = ref.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
+    trigger?.focus({ preventScroll: true });
+    trigger?.scrollIntoView({ block: 'start' });
+  }, [open, ref]);
   async function save(change: AccessoryChange) {
     if (busy) return;
     setBusy(true);
@@ -61,7 +124,7 @@ export function AccessorySheet(props: Props) {
           <p className="px-1 text-sm text-ink-2">Optional work. Skip any of these without losing credit. Use the arrows in your workout to reorder.</p>
           {LOWER_IDS.map(id => {
             const name = EXERCISE_CATALOG[id].name;
-            const matches = (e: Props['programmed'][number]) => canonicalExtraId(e.exerciseId) === id || canonicalExtraId(e.exerciseName) === id;
+            const matches = (e: Props['programmed'][number]) => matchesId(id, e);
             const existing = active?.exercises.find(matches);
             const plans = profile.lowerAccessories?.filter(plan => plan.exerciseId === id) ?? [];
             const plan = plans.find(p => p.day === day);
@@ -72,11 +135,7 @@ export function AccessorySheet(props: Props) {
             return (
               <section key={id} className="rounded-2xl border border-line bg-surface px-3 pb-3">
                 <button type="button" className="flex min-h-14 w-full items-center justify-between gap-2 pt-2 text-left" disabled={busy}
-                  aria-expanded={expanded} aria-label={name} onClick={() => { setOpen(expanded ? null : id);
-                    setResult(undefined);
-                    if (!expanded) requestAnimationFrame(() => {
-                      ref.current?.querySelector('button[aria-expanded="true"]')?.scrollIntoView({ block: 'start' });
-                    }); }}>
+                  aria-expanded={expanded} aria-label={name} onClick={() => { setOpen(expanded ? null : id); setResult(undefined); }}>
                   <span><strong className="block text-base">{name}</strong>
                     <span className="block text-xs text-muted">{EXERCISE_MUSCLES[id].primary.map(m => MUSCLE_LABELS[m]).join(' · ')}</span>
                   </span>
@@ -109,7 +168,7 @@ export function AccessorySheet(props: Props) {
   );
 }
 
-function AccessoryFields({ id, existing, plan, profile, day, active, history, busy, locked, expanded, save }: Props & {
+function AccessoryFields({ id, existing, plan, profile, day, week, showStartSlot, active, history, busy, locked, expanded, save }: Props & {
   id: LowerId; existing?: LoggedExercise; plan?: AccessoryPlan; busy: boolean; locked: boolean; expanded: boolean;
   save: (change: AccessoryChange) => Promise<void>;
 }) {
@@ -155,7 +214,9 @@ function AccessoryFields({ id, existing, plan, profile, day, active, history, bu
           <option value="once">This workout only</option><option value="day">Every Day {day}</option><option value="both">All lower days (1 and 3)</option>
         </select>
       </label>
-      <button disabled={busy} className="btn-primary min-h-12 w-full">{!active ? 'Add & start workout' : existing ? 'Update accessory' : 'Add to workout'}</button>
+      <button disabled={busy} className="btn-primary min-h-12 w-full">
+        {active ? (existing ? 'Update accessory' : 'Add to workout') : showStartSlot ? `Add & start Week ${week} · Day ${day}` : 'Add & start workout'}
+      </button>
       {existing && <button disabled={busy} className="btn-secondary min-h-11 w-full text-bad" type="button" onClick={() => void save({ action: 'remove', exerciseId: id })}>Remove from this workout</button>}
     </form>}
   </>;

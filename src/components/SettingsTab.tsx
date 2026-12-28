@@ -24,7 +24,7 @@ interface SettingsTabProps {
   recovery?: React.ReactNode;
   onUpdateProfile: (profile: UserProfile) => void;
   onExportBackup: () => void;
-  onImportBackup: (json: string, replace: boolean) => Promise<{ success: boolean; message: string }>;
+  onImportBackup: (json: string) => Promise<{ success: boolean; message: string }>;
   /** The active lifter's level, which unlocks themes, flair and taunts. */
   level?: number;
   /** Extra sections (notifications), rendered before the backups. */
@@ -41,31 +41,46 @@ interface SettingsTabProps {
 export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitchUser, onAddProfile, onStartNewCycle, recovery, onUpdateProfile, onExportBackup, onImportBackup, level = 1, extra, backupInfo }: SettingsTabProps) {
   const profile = profiles.find((item) => item.id === activeProfileId) ?? profiles[0];
   const inputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   if (!profile) return null;
 
   const importFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || importing) return;
+    setImporting(true);
+    setStatus(null);
     try {
       const json = await file.text();
       // Say what is about to be imported before touching anything.
       try {
-        const peek = JSON.parse(json) as { timestamp?: number; profiles?: unknown[]; sessions?: unknown[] };
+        const peek = JSON.parse(json) as { timestamp?: number; profiles?: unknown[]; sessions?: unknown[]; activeSessions?: unknown[]; runs?: unknown[] };
         if (Array.isArray(peek.profiles) && Array.isArray(peek.sessions)) {
           const when = typeof peek.timestamp === 'number' ? ` made ${new Date(peek.timestamp).toLocaleDateString()}` : '';
-          if (!window.confirm(`Import this backup${when}?\n\n${peek.profiles.length} profile${peek.profiles.length === 1 ? '' : 's'}, ${peek.sessions.length} completed workout${peek.sessions.length === 1 ? '' : 's'}.`)) return;
+          if (!window.confirm(`Import this backup${when}?\n\n${peek.profiles.length} profile${peek.profiles.length === 1 ? '' : 's'}, ${peek.sessions.length} historical workouts, ${peek.activeSessions?.length ?? 0} drafts and ${peek.runs?.length ?? 0} runs.`)) return;
         }
       } catch { /* not readable as JSON: the import below reports the real problem */ }
-      let result = await onImportBackup(json, false);
-      if (!result.success && result.message.includes('duplicate IDs')) {
-        const replace = window.confirm(`${result.message}\n\nReplace all local profiles, completed sessions, and active drafts with this validated backup? Export your current data first if needed.`);
-        if (replace) result = await onImportBackup(json, true);
-      }
+      const result = await onImportBackup(json);
       setStatus({ text: result.message, error: !result.success });
     } catch (error) {
-      setStatus({ text: (error as Error).message, error: true });
+      setStatus({ text: (error as Error).message || 'Storage interrupted the restore. Check your local workouts before trying again.', error: true });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const undoImport = async () => {
+    if (!backupInfo || importing || !window.confirm('Restore the data from before your last replace-all import? This replaces all current profiles, workouts, drafts and runs, including changes since that import.')) return;
+    setImporting(true);
+    setStatus(null);
+    try {
+      const result = await backupInfo.onRestore();
+      setStatus({ text: result.message, error: !result.success });
+    } catch (error) {
+      setStatus({ text: (error as Error).message || 'Storage interrupted the restore. Check your local workouts before trying again.', error: true });
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -173,15 +188,11 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
           </div>
         )}
         {backupInfo?.canRestore && (
-          <button type="button" onClick={async () => {
-            if (!window.confirm('Restore the data you had before your last "replace all" import? This replaces the current data on this phone.')) return;
-            const result = await backupInfo.onRestore();
-            setStatus({ text: result.message, error: !result.success });
-          }} className="btn-secondary w-full">Undo last replace-all import</button>
+          <button type="button" disabled={importing} onClick={undoImport} className="btn-secondary w-full">Undo last replace-all import</button>
         )}
-        <p className="text-xs text-muted">Backups validate every profile, session, exercise, and set before one transaction writes anything. Duplicate IDs are rejected unless you explicitly approve replace-all.</p>
+        <p className="text-xs text-muted">Backups include all local profiles, settings, workout history, drafts, open edits and runs. Device pairing, sign-ins, demos and undo copies stay on this phone. Keep the file private.</p>
         {status && <div role={status.error ? 'alert' : 'status'} className={`p-3 rounded-2xl text-xs ${status.error ? 'bg-bad/10 border border-bad/40 text-bad' : 'bg-ok/10 border border-ok/40 text-ok'}`}>{status.text}</div>}
-        <div className="grid grid-cols-2 gap-2"><button onClick={onExportBackup} className="min-h-12 bg-sunk border border-line rounded-2xl text-xs font-bold"><Download className="inline w-4 h-4 mr-1 text-accent-ink" />Export</button><button onClick={() => inputRef.current?.click()} className="min-h-12 bg-accent text-on-accent rounded-2xl text-xs font-black"><Upload className="inline w-4 h-4 mr-1" />Import</button></div>
+        <div className="grid grid-cols-2 gap-2"><button disabled={importing} onClick={() => { setStatus(null); onExportBackup(); }} className="min-h-12 bg-sunk border border-line rounded-2xl text-xs font-bold"><Download className="inline w-4 h-4 mr-1 text-accent-ink" />Export</button><button disabled={importing} onClick={() => inputRef.current?.click()} className="min-h-12 bg-accent text-on-accent rounded-2xl text-xs font-black"><Upload className="inline w-4 h-4 mr-1" />Import</button></div>
         <input ref={inputRef} type="file" accept="application/json,.json" onChange={importFile} className="hidden" />
       </section>
     </div>

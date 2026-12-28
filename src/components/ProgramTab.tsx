@@ -3,13 +3,22 @@ import { prescriptionSummary } from '../program/prescriptionSummary';
 import type { SourceReference, TrainingMaxKey, UserProfile } from '../types';
 import { getDayPrescription, REQUIRED_TRAINING_MAXES } from '../engine/jnt2Engine';
 import { WORKBOOK_AMBIGUITIES } from '../program/prescriptions';
-import { exerciseNameFor, isSwapSupported } from '../program/swapOptions';
+import { exerciseNameFor, isSwapSupported, lowerSwapId } from '../program/swapOptions';
 import { AlertCircle, Check, Sliders } from 'lucide-react';
 import { ExerciseHowTo } from './ExerciseHowTo';
+import { AccessoryLauncher } from './AccessorySheet';
+import { programExercises } from '../engine/extras';
+import { doneSlots, slotKey, type Slot } from '../engine/schedule';
+import type { AccessoryChange } from '../program/lowerAccessories';
+import type { WorkoutSession } from '../types';
 
 interface ProgramTabProps {
   profile: UserProfile | null;
   onUpdateProfile: (updated: UserProfile) => void;
+  activeSession?: WorkoutSession | null;
+  history?: WorkoutSession[];
+  cycleHistory?: WorkoutSession[];
+  onCustomize?: (change: AccessoryChange, slot: Slot) => Promise<void>;
 }
 
 function compact(values: Partial<Record<TrainingMaxKey, number>>) {
@@ -20,7 +29,7 @@ function formatSources(refs: SourceReference[]) {
   return refs.map((ref) => `${ref.sheet}!${ref.ranges.join(',')}`).join(' · ');
 }
 
-export function ProgramTab({ profile, onUpdateProfile }: ProgramTabProps) {
+export function ProgramTab({ profile, onUpdateProfile, activeSession, history = [], cycleHistory = [], onCustomize }: ProgramTabProps) {
   const [week, setWeek] = useState(profile?.currentWeek ?? 1);
   const [day, setDay] = useState(profile?.currentDay ?? 1);
   const [editing, setEditing] = useState<1 | 2 | null>(null);
@@ -35,6 +44,10 @@ export function ProgramTab({ profile, onUpdateProfile }: ProgramTabProps) {
 
   if (!profile) return null;
   const prescription = getDayPrescription(week, day, profile);
+  const current = activeSession?.week === week && activeSession.day === day
+    && !activeSession.isEditingCompleted && activeSession.workoutKind !== 'custom' ? activeSession : null;
+  const blockedReason = activeSession && !current ? 'Finish your open workout or edit before starting this one.'
+    : !current && doneSlots(cycleHistory).has(slotKey(week, day)) ? 'This workout is already in your history.' : undefined;
 
   const beginEdit = (block: 1 | 2) => {
     setEditing(block);
@@ -82,13 +95,18 @@ export function ProgramTab({ profile, onUpdateProfile }: ProgramTabProps) {
       {renderTmCard(2)}
 
       <section className="card p-4 sm:p-5  space-y-4">
-        <div className="flex justify-between items-start gap-3"><div><h2 className="text-lg font-black">12-week workbook browser</h2><p className="text-xs text-muted">Original J&amp;T2.0 sheets, not the General Gainz hybrid</p></div><button onClick={() => setCustomizing((value) => !value)} className="text-xs text-accent-ink font-bold">{customizing ? 'Done' : 'Customize accessories'}</button></div>
+        <div className="flex justify-between items-start gap-3"><div><h2 className="text-lg font-black">12-week workbook browser</h2><p className="text-xs text-muted">Original J&amp;T2.0 sheets, not the General Gainz hybrid</p></div><button onClick={() => setCustomizing((value) => !value)} className="text-xs text-accent-ink font-bold">{customizing ? 'Done' : 'Rename accessories'}</button></div>
         <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
           {Array.from({ length: 12 }, (_, index) => index + 1).map((value) => <button key={value} onClick={() => setWeek(value)} className={`shrink-0 min-w-12 py-2 rounded-xl text-xs font-mono font-bold ${week === value ? 'bg-accent text-on-accent' : value === profile.currentWeek ? 'border border-accent/40 bg-sunk text-accent-ink' : 'bg-paper text-muted'}`}>W{value}</button>)}
         </div>
         <div className="grid grid-cols-4 gap-1 bg-paper p-1 rounded-2xl">
           {[1, 2, 3, 4].map((value) => <button key={value} onClick={() => setDay(value)} className={`min-h-10 rounded-xl text-xs font-bold ${day === value ? 'bg-sunk text-accent-ink' : 'text-muted'}`}>Day {value}</button>)}
         </div>
+        {(day === 1 || day === 3) && onCustomize && (
+          <AccessoryLauncher key={`${profile.id}:${week}:${day}`} profile={profile} active={current} day={day} week={week}
+            history={history} programmed={current ? programExercises(current) : prescription.exercises}
+            blockedReason={blockedReason} onChange={change => onCustomize(change, { week, day })} />
+        )}
         <div className="space-y-2">
           {prescription.exercises.map((slot) => {
             const mayCustomize = customizing && slot.loadBasis?.kind === 'user_selected' && slot.tier !== 'T1' && (slot.status === 'work' || slot.status === 'test');
@@ -109,8 +127,9 @@ export function ProgramTab({ profile, onUpdateProfile }: ProgramTabProps) {
           <div className="flex items-center justify-between gap-3"><h2 className="font-black">Swapped exercises</h2><button onClick={() => onUpdateProfile({ ...profile, exerciseSwaps: {} })} className="px-3 py-2 rounded-xl bg-sunk text-xs font-bold">Reset all</button></div>
           {Object.entries(profile.exerciseSwaps ?? {}).map(([key, alternativeId]) => {
             const [slotId, original] = key.split('::');
-            const supported = isSwapSupported(original, alternativeId);
-            return <div key={key} className="flex items-center justify-between gap-3 bg-paper border border-line rounded-2xl p-3 text-xs"><span className="min-w-0"><strong className="text-ink">{exerciseNameFor(alternativeId)}</strong><span className="block text-muted">replaces {exerciseNameFor(original)} · {slotId}</span>{!supported && <span className="block font-bold text-bad">Replacement needs review: it no longer applies, so the program exercise runs.</span>}</span><button onClick={() => { const next = { ...profile.exerciseSwaps }; delete next[key]; onUpdateProfile({ ...profile, exerciseSwaps: next }); }} className="px-3 py-2 rounded-xl text-accent-ink font-bold">Reset</button></div>;
+            const lowerChoice = lowerSwapId(alternativeId);
+            const supported = lowerChoice ? /^d[13]-/.test(slotId) : isSwapSupported(original, alternativeId);
+            return <div key={key} className="flex items-center justify-between gap-3 bg-paper border border-line rounded-2xl p-3 text-xs"><span className="min-w-0"><strong className="text-ink">{exerciseNameFor(lowerChoice ?? alternativeId)}</strong><span className="block text-muted">replaces {exerciseNameFor(original)} · {slotId}</span>{!supported && <span className="block font-bold text-bad">Replacement needs review: it no longer applies, so the program exercise runs.</span>}</span><button onClick={() => { const next = { ...profile.exerciseSwaps }; delete next[key]; onUpdateProfile({ ...profile, exerciseSwaps: next }); }} className="px-3 py-2 rounded-xl text-accent-ink font-bold">Reset</button></div>;
           })}
         </section>
       )}

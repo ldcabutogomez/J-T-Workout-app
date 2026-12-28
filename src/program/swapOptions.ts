@@ -5,13 +5,13 @@ import { EXERCISE_MUSCLES } from '../engine/muscles';
 import { EXERCISE_CATALOG, type ExerciseCatalogEntry, type ExerciseStimulus } from './exerciseCatalog';
 
 /**
- * Swaps come from explicit catalog metadata: the stimulus, loading class and supported rep range must agree. Curated
+ * Standard swaps come from explicit catalog metadata: the stimulus, loading class and supported rep range must agree. Curated
  * pair rules below only add notes or refine a match; they cannot make a different-stimulus exercise compatible.
  */
 
 export type SwapGroup = 'push' | 'lower' | 'pull' | 'shoulder' | 'arms' | 'core' | 'main';
 
-/** Same job, same job with a changed emphasis, or a different job (shown, but never applied automatically). */
+/** Direct and conditional matches use catalog rules. A different movement requires explicit opt-in. */
 export type SwapFit = 'direct' | 'conditional' | 'different';
 
 export const SWAP_GROUP_LABELS: Record<SwapGroup, string> = {
@@ -121,7 +121,7 @@ const CURATED_RULES: SwapRule[] = [
   { original: 'rear-delt-fly', replacement: 'chest-supported-db-rear-delt-fly', fit: D, reps: { min: 10, max: 25 } },
   { original: 'rear-delt-fly', replacement: 'face-pull', fit: C, reps: { min: 12, max: 25 }, note: 'More upper back than rear delt, and the cable feels different.' },
 
-  // Lower body. Curls and extensions have no supported replacement here: a hinge or a squat is a different job.
+  // Lower body. Curls and extensions use the manual path for a change of stimulus.
   { original: 'single-leg-press', replacement: 'bulgarian-split-squat', fit: D },
   { original: 'single-leg-press', replacement: 'walking-lunge', fit: D },
   { original: 'single-leg-press', replacement: 'step-ups', fit: C, note: 'Lighter, balance-limited loading.' },
@@ -250,6 +250,25 @@ export function exerciseNameFor(exerciseId: string): string {
 
 const rulesFor = (originalId: string): SwapRule[] => SWAP_RULES.filter((rule) => rule.original === originalId);
 
+// Only the tagged values express a deliberate change of training stimulus. A bare legacy
+// replacement that used to fail compatibility checks must keep its review warning.
+const LOWER_SWAPS = ['hip-thrust', 'romanian-deadlift'] as const;
+
+export function lowerSwapId(value: string) {
+  return LOWER_SWAPS.find(id => value === `lower:${id}`);
+}
+
+function lowerRule(slot: ExerciseSlotPrescription, original: SwappedFrom, id: typeof LOWER_SWAPS[number]): SwapRule | undefined {
+  if ((slot.day !== 1 && slot.day !== 3) || !isEligibleSlot(slot) || !slot.setCount) return undefined;
+  if (canonicalExtraId(original.exerciseId) === id || canonicalExtraId(original.exerciseName) === id) return undefined;
+  return { original: original.exerciseId, replacement: id, fit: 'different', reps: EXERCISES[id].reps };
+}
+
+function lowerReps(slot: ExerciseSlotPrescription, rule: SwapRule): number {
+  const { min, max } = EXERCISES[rule.replacement].reps;
+  return Math.min(max, Math.max(min, slot.repTarget ?? min));
+}
+
 /** Whether a stored swap is still a supported, automatically applicable pairing. */
 export const isSwapSupported = (originalId: string, replacementId: string): boolean =>
   rulesFor(originalId).some((rule) => rule.replacement === replacementId);
@@ -293,7 +312,9 @@ function occupies(other: Sibling, id: string): boolean {
 }
 
 /** Only two original program slots may repeat a movement, such as the two Day 3 squats. */
-export function swapConflict(id: string, siblings: Sibling[], reverting = false): string | undefined {
+export function swapConflict(target: string | Pick<SwappedFrom, 'exerciseId' | 'exerciseName'>, siblings: Sibling[], reverting = false): string | undefined {
+  const id = typeof target === 'string' ? target
+    : target.exerciseId.startsWith('custom-') ? canonicalExtraId(target.exerciseName) : target.exerciseId;
   const clash = siblings.some(other => {
     if (reverting && typeof other !== 'string' && !other.isExtra && !other.swappedFrom && other.exerciseId === id) return false;
     return occupies(other, id);
@@ -312,20 +333,37 @@ function schemeSummaryFor(slot: SwappableSlot, rule: SwapRule): string | undefin
  * `siblings` are the exercises the day's other slots end up with after every stored swap is applied, so the
  * picker and the prescription engine agree on what counts as a repeat. The selected alternative always stays.
  */
-export function getSwapOptions(slot: SwappableSlot, siblings: Sibling[] = []): SwapOptions | null {
+export function getSwapOptions(
+  slot: SwappableSlot,
+  siblings: Sibling[] = [],
+  // The workout picker also offers intentional changes of movement on lower days.
+  program?: ExerciseSlotPrescription,
+): SwapOptions | null {
   if (!isEligibleSlot(slot)) return null;
   const original = slot.swappedFrom ?? { exerciseId: slot.exerciseId, exerciseName: slot.exerciseName };
-  const isT1 = slot.tier === 'T1';
-  const rules = rulesFor(original.exerciseId).filter((rule) => incompatibility(slot, rule) === undefined);
+  // After a manual replacement, evaluate other options against the original exercise,
+  // including its test eligibility and load basis, never against the custom straight sets.
+  const source = program ?? slot;
+  const rules = rulesFor(original.exerciseId).filter(rule => !incompatibility(source, rule));
+  if (program) {
+    for (const id of LOWER_SWAPS) {
+      if (rules.some(rule => rule.replacement === id)) continue;
+      const manual = lowerRule(program, original, id);
+      if (manual) rules.push(manual);
+    }
+  }
   if (rules.length === 0) return null;
-  const group: SwapGroup = isT1 || needsMainLift(slot) ? 'main' : groupFor(EXERCISE_CATALOG[original.exerciseId]?.stimulus);
+  const group: SwapGroup = needsMainLift(source) ? 'main' : groupFor(EXERCISE_CATALOG[original.exerciseId]?.stimulus);
   return {
     group,
     original,
-    originalDisabledReason: slot.swappedFrom ? swapConflict(original.exerciseId, siblings, true) : undefined,
+    originalDisabledReason: slot.swappedFrom ? swapConflict(original, siblings, true) : undefined,
     selectedId: slot.swappedFrom ? slot.exerciseId : '',
     alternatives: rules.map((rule): SwapAlternative => {
       const blocked = rule.replacement === slot.exerciseId ? undefined : swapConflict(rule.replacement, siblings);
+      const schemeSummary = rule.fit === 'different' && program
+        ? `${program.setCount} × ${lowerReps(program, rule)} straight sets`
+        : schemeSummaryFor(source, rule);
       return {
         id: rule.replacement,
         name: exerciseNameFor(rule.replacement),
@@ -333,7 +371,7 @@ export function getSwapOptions(slot: SwappableSlot, siblings: Sibling[] = []): S
         fit: rule.fit,
         ...(rule.note ? { note: rule.note } : {}),
         ...(rule.reps ? { reps: rule.reps } : {}),
-        ...(schemeSummaryFor(slot, rule) ? { schemeSummary: schemeSummaryFor(slot, rule) } : {}),
+        ...(schemeSummary ? { schemeSummary } : {}),
         ...(blocked ? { disabledReason: blocked } : {}),
       };
     }),
@@ -381,6 +419,22 @@ function rescaleSets(sets: ProgramSetPrescription[], scheme: VolumeScheme): Prog
 function applyRule(slot: ExerciseSlotPrescription, rule: SwapRule, original: SwappedFrom): ExerciseSlotPrescription {
   const info = EXERCISES[rule.replacement];
   const name = exerciseNameFor(rule.replacement);
+  if (rule.fit === 'different') {
+    // Retain the required slot and set count. A changed movement never inherits a test,
+    // percentage, RM suggestion, rep-out or back-off from the original exercise.
+    const reps = lowerReps(slot, rule);
+    const loadBasis: LoadBasis = { kind: 'user_selected' };
+    return {
+      slotId: slot.slotId, tier: slot.tier, week: slot.week, day: slot.day,
+      exerciseId: rule.replacement, exerciseName: name, swappedFrom: original,
+      status: 'work', setType: 'straight', setCount: slot.setCount, repTarget: reps, loadBasis,
+      sourceRefs: slot.sourceRefs,
+      prescribedSets: slot.prescribedSets.map(({ setNumber, sourceRefs }) => ({
+        setNumber, sourceRefs, type: 'straight', prescribedReps: reps, loadBasis,
+      })),
+      notes: `Custom replacement for ${original.exerciseName}. Complete ${slot.setCount} × ${reps} straight sets and choose your own load.`,
+    };
+  }
   const t1 = slot.tier === 'T1';
   const trainingMaxSlot = slot.loadBasis?.kind === 'training_max' || slot.prescribedSets.some((set) => set.loadBasis.kind === 'training_max');
   const variate = (basis: LoadBasis): LoadBasis => (basis.kind === 'training_max' ? { ...basis, variationId: rule.replacement } : basis);
@@ -435,13 +489,15 @@ export function resolveDaySwaps(
 
   slots.forEach((slot, index) => {
     const stored = swaps[swapKey(slot.slotId, slot.exerciseId)];
-    if (!stored || skip(slot) || !isEligibleSlot(slot)) return;
+    if (!stored || !isEligibleSlot(slot)) return;
+    const manual = lowerSwapId(stored);
+    if (!manual && skip(slot)) return;
     const original = { exerciseId: slot.exerciseId, exerciseName: slot.exerciseName };
-    const rule = rulesFor(slot.exerciseId).find((item) => item.replacement === stored);
-    const storedName = exerciseNameFor(stored);
+    const rule = manual ? lowerRule(slot, original, manual) : rulesFor(slot.exerciseId).find(item => item.replacement === stored);
+    const storedName = exerciseNameFor(manual ?? stored);
     const flag = (reason: SwapReview['reason'], detail: string) => { chosen[index] = { review: { storedId: stored, storedName, reason, detail } }; };
     if (!rule) { flag('ineligible', `${storedName} is no longer offered as a replacement for ${slot.exerciseName}.`); return; }
-    const blocked = incompatibility(slot, rule);
+    const blocked = manual ? undefined : incompatibility(slot, rule);
     if (blocked) { flag(blocked.reason, blocked.detail); return; }
     chosen[index] = { rule, original };
     final[index] = rule.replacement;

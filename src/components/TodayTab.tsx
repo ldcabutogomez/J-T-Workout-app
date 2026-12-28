@@ -1,5 +1,5 @@
-import { AccessorySheet } from './AccessorySheet';
-import type { AccessoryChange } from '../program/lowerAccessories';
+import { AccessoryButtons, AccessorySheet } from './AccessorySheet';
+import type { AccessoryChange, LowerId } from '../program/lowerAccessories';
 import { prescriptionSummary } from '../program/prescriptionSummary';
 import { isLowerAccessory } from '../program/extraCatalog';
 import { cleanNote, lastExtraSet } from '../engine/sessionEngine';
@@ -18,7 +18,8 @@ import { priorContext } from '../engine/encouragement';
 import { useDialog } from '../lib/useDialog';
 import { warmupSets } from '../engine/warmup';
 import type { StreakInfo } from '../engine/achievements';
-import { getSwapOptions, SWAP_GROUP_LABELS, type SwappableSlot } from '../program/swapOptions';
+import { getWorkoutSwapOptions } from '../program/prescriptions';
+import { SWAP_GROUP_LABELS, type SwappableSlot } from '../program/swapOptions';
 import { NOTATION_LABEL, isSetupSpecific, loadNotationFor } from '../program/loadNotation';
 import { lastLoggedFor } from '../engine/suggestions';
 import type { LoadNotation, SwapReview } from '../types';
@@ -122,7 +123,7 @@ export function TodayTab({
   const [showHelp, setShowHelp] = useState(false);
   // The weight the plate calculator is open for, or null when it is closed.
   const [plateTarget, setPlateTarget] = useState<number | null>(null);
-  const [customizing, setCustomizing] = useState(false);
+  const [customizing, setCustomizing] = useState<LowerId | 'all' | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [reopened, setReopened] = useState<Record<string, boolean>>({});
   const [loadResets, setLoadResets] = useState<Record<string, number>>({});
@@ -142,13 +143,15 @@ export function TodayTab({
 
   const current = activeSession ?? next;
   const lower = current && groupOfDay(current.day) === 'legs' && !activeSession?.isEditingCompleted && activeSession?.workoutKind !== 'custom';
-  const editor = lower && customizing && extras && (
+  const programmed = lower && (activeSession ? programExercises(activeSession) : getDayPrescription(current.week, current.day, profile).exercises);
+  const editor = lower && programmed && customizing && extras && (
     <AccessorySheet key={profile.id} profile={profile} active={activeSession} week={current.week} day={current.day as 1 | 3}
-      programmed={activeSession ? programExercises(activeSession) : getDayPrescription(current.week, current.day, profile).exercises}
-      history={history} onChange={extras.onCustomize} onClose={() => setCustomizing(false)} />
+      programmed={programmed} initialExercise={customizing === 'all' ? undefined : customizing}
+      history={history} onChange={extras.onCustomize} onClose={() => setCustomizing(null)} />
   );
-  const customize = lower && extras && (
-    <button type="button" className="btn-secondary mt-3 min-h-12 w-full" onClick={() => setCustomizing(true)}>Customize Workout</button>
+  const customize = lower && programmed && extras && (
+    <AccessoryButtons profile={profile} active={activeSession} day={current.day as 1 | 3}
+      programmed={programmed} onOpen={setCustomizing} />
   );
 
   if (!activeSession) {
@@ -230,6 +233,7 @@ export function TodayTab({
                   <ExerciseSwap
                     slot={slot}
                     week={slot.week}
+                    day={slot.day}
                     settings={profile}
                     history={history}
                     onSetVariationTm={onSetVariationTm}
@@ -319,6 +323,7 @@ export function TodayTab({
             {!exercise.isExtra && <ExerciseSwap
               slot={exercise}
               week={activeSession.week}
+              day={activeSession.day}
               settings={activeSession.settingsSnapshot}
               history={history}
               onSetVariationTm={onSetVariationTm}
@@ -343,7 +348,7 @@ export function TodayTab({
             <BackoffDecision unit={activeSession.settingsSnapshot.unit} increment={activeSession.settingsSnapshot.equipmentIncrement} warning={exercise.rmMismatchWarning} onSave={(load) => onBackoffDecision(exercise.slotId, load)} />
           )}
 
-          {exercise.tier === 'T1' && exercise.sets.length > 0 && !activeSession.isEditingCompleted && (
+          {exercise.tier === 'T1' && exercise.sets.length > 0 && exercise.sets[0].type !== 'straight' && !activeSession.isEditingCompleted && (
             <WarmupList
               exercise={exercise}
               draftLoad={topDraft[inputKey]}
@@ -408,9 +413,10 @@ export function TodayTab({
 
 type SwapSlot = SwappableSlot & { swapReview?: SwapReview; loadNotation?: LoadNotation };
 
-function ExerciseSwap({ slot, week, settings, history, siblings = [], locked = false, lockedReason, onSwap, onSetVariationTm, onClearLoads }: {
+function ExerciseSwap({ slot, week, day, settings, history, siblings = [], locked = false, lockedReason, onSwap, onSetVariationTm, onClearLoads }: {
   slot: SwapSlot;
   week: number;
+  day: number;
   settings: Pick<UserProfile, 'unit' | 'variationTrainingMaxes'>;
   history: WorkoutSession[];
   /** The final exercises in the day's other slots, so a swap that would repeat one is shown as unavailable. */
@@ -421,15 +427,16 @@ function ExerciseSwap({ slot, week, settings, history, siblings = [], locked = f
   onSetVariationTm?: (slotId: string, exerciseId: string, block: 1 | 2, value: number | null) => void;
   onClearLoads?: (slotId: string) => Promise<boolean>;
 }) {
-  const options = getSwapOptions(slot, siblings);
+  const options = getWorkoutSwapOptions(week, day, slot, siblings);
+  const selected = options?.alternatives.find(item => item.id === options.selectedId);
+  const manual = selected?.fit === 'different';
   const review = slot.swapReview;
   const notation = slot.loadNotation ?? loadNotationFor(slot.exerciseId, slot.exerciseName);
   const last = lastLoggedFor(slot.exerciseId, history, isLowerAccessory(slot.exerciseId) ? notation : undefined);
-  const variation = slot.swappedFrom && (slot.loadBasis?.kind === 'training_max' || slot.tier === 'T1');
+  const variation = !manual && slot.swappedFrom && (slot.loadBasis?.kind === 'training_max' || slot.tier === 'T1');
   const block = week <= 6 ? 1 : 2;
   const variationMax = settings.variationTrainingMaxes?.[`${slot.exerciseId}:${block}`];
   if (!options && !review) return null;
-  const selected = options?.alternatives.find((item) => item.id === options.selectedId);
   const reasonOf = (item: { disabledReason?: string; fit: string }) => (item.disabledReason ? 'unavailable' : '');
   return (
     <div className="mt-2">
@@ -445,19 +452,26 @@ function ExerciseSwap({ slot, week, settings, history, siblings = [], locked = f
             aria-label={`Swap ${options.original.exerciseName}`}
             value={options.selectedId}
             disabled={locked}
-            onChange={(event) => onSwap(slot.slotId, options.original.exerciseId, event.target.value)}
+            onChange={(event) => {
+              const id = event.target.value;
+              const choice = options.alternatives.find(item => item.id === id);
+              onSwap(slot.slotId, options.original.exerciseId, choice?.fit === 'different' ? `lower:${id}` : id);
+            }}
             className="min-w-0 flex-1 min-h-9 bg-paper disabled:opacity-50 border border-line rounded-xl px-2 text-xs normal-case font-bold text-accent-ink"
           >
             <option value="" disabled={Boolean(options.originalDisabledReason)} title={options.originalDisabledReason}>Program: {options.original.exerciseName}</option>
             {(['direct', 'conditional', 'different'] as const).map((fit) => {
               const items = options.alternatives.filter((item) => item.fit === fit);
               if (items.length === 0) return null;
-              const label = fit === 'direct' ? 'Same job' : fit === 'conditional' ? 'Changes the emphasis' : 'Different movement (reps rescaled)';
+              const label = fit === 'direct' ? 'Same job' : fit === 'conditional' ? 'Changes the emphasis' : 'Different movement · choose your load';
               return (
                 <optgroup key={fit} label={label}>
                   {items.map((item) => {
                     const why = reasonOf(item);
-                    return <option key={item.id} value={item.id} disabled={Boolean(item.disabledReason)} title={item.disabledReason ?? item.schemeSummary}>{item.name}{why ? ` (${why})` : ''}{item.schemeSummary && !why ? ' (adjusted reps)' : ''}</option>;
+                    const detail = why || (item.fit === 'different' ? item.schemeSummary : item.schemeSummary && 'adjusted reps');
+                    return <option key={item.id} value={item.id} disabled={Boolean(item.disabledReason)} title={item.disabledReason ?? item.schemeSummary}>
+                      {item.name}{item.id === 'romanian-deadlift' && ' (RDL)'}{detail && ` · ${detail}`}
+                    </option>;
                   })}
                 </optgroup>
               );
@@ -472,9 +486,9 @@ function ExerciseSwap({ slot, week, settings, history, siblings = [], locked = f
           {options.alternatives.filter((item) => item.disabledReason).map((item) => <li key={item.id}>{item.name}: {item.disabledReason}</li>)}
         </ul>
       )}
-      {selected?.schemeSummary && <p className="mt-1 text-xs text-muted">{selected.schemeSummary}.</p>}
+      {!manual && selected?.schemeSummary && <p className="mt-1 text-xs text-muted">{selected.schemeSummary}.</p>}
       {selected?.note && <p className="mt-1 text-xs text-muted">{selected.note}</p>}
-      {slot.swappedFrom && !locked && <p className="mt-1 text-xs text-muted">Swapped from {slot.swappedFrom.exerciseName}. Remembered for this slot while it is the same program exercise. Suggestions use only {slot.exerciseName}’s own history{variation && ' or training max'}.</p>}
+      {slot.swappedFrom && !locked && <p className="mt-1 text-xs text-muted">Swapped from {slot.swappedFrom.exerciseName}. Remembered for this slot while it is the same program exercise. {manual ? 'This replaces the required work, including any max test. Choose your own load.' : <>Suggestions use only {slot.exerciseName}’s own history{variation && ' or training max'}.</>}</p>}
       {variation && onSetVariationTm && (
         <label className="mt-2 flex items-center gap-2 text-xs font-bold text-ink">
           <span>{slot.exerciseName} training max ({settings.unit}, block {block})</span>

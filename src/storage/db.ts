@@ -1,3 +1,5 @@
+import { sameStoredValue } from './sameStoredValue';
+import { hasImportCopy, withBackupStore, type BackupRows } from './backupStore';
 import { RECOVERY_STORE, commitRecovery, discardPreview, hasUndo, stageRecovery, type RecoveryPreview } from './realignment';
 import { validAccessoryPlans } from '../program/lowerAccessories';
 import type { BackupExportData, CustomWorkoutTemplate, LoggedExercise, LoggedSet, RunSession, UserProfile, WorkoutSession } from '../types';
@@ -5,7 +7,7 @@ import { isValidAvatar } from '../lib/avatar';
 import { isColorTheme } from '../lib/theme';
 import { isValidSchedule } from '../engine/schedule';
 import { cycleOf, profileCycleId } from '../engine/cycles';
-import { nextProgramPosition } from '../engine/sessionEngine';
+import { allRequiredSetsLogged, nextProgramPosition } from '../engine/sessionEngine';
 import { BACKUP_APP, SCHEMA_VERSION, migrateBackup, sanitizeProfile } from './schema';
 
 const DEFAULT_DB_NAME = 'JackedAndTan2_LocalDB';
@@ -20,6 +22,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function finiteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function oneOf(value: unknown, allowed: string[]): boolean {
+  return typeof value === 'string' && allowed.includes(value);
 }
 
 const TM_KEYS = new Set(['squat', 'bench', 'deadlift', 'ohp', 'front_squat']);
@@ -46,16 +52,20 @@ function validateSourceRefs(value: unknown): boolean {
 
 function validateSet(value: unknown): value is LoggedSet {
   if (!isObject(value)) return false;
-  const completedValues = value.completed === false || (value.actualReps !== null && value.load !== null);
+  const completedValues = value.completed ? value.actualReps !== null && value.load !== null : value.actualReps === null;
   return typeof value.setId === 'string' && value.setId.length > 0
-    && ['rm_target', 'backoff', 'straight', 'mrs', 'test'].includes(String(value.type))
+    && oneOf(value.type, ['rm_target', 'backoff', 'straight', 'mrs', 'test'])
     && Number.isInteger(value.prescribedReps) && Number(value.prescribedReps) >= 0
     && (value.actualReps === null || (Number.isInteger(value.actualReps) && Number(value.actualReps) >= 0))
     && (value.load === null || finiteNonNegative(value.load))
     && (value.unit === 'lb' || value.unit === 'kg')
     && typeof value.completed === 'boolean'
     && completedValues
-    && (value.customMode === undefined || ['standard', 'failure', 'drop'].includes(String(value.customMode)))
+    && (value.timestamp === undefined || finiteNonNegative(value.timestamp))
+    && (value.rir === undefined || finiteNonNegative(value.rir))
+    && (value.isAmrap === undefined || typeof value.isAmrap === 'boolean')
+    && (value.userLoadOverride === undefined || typeof value.userLoadOverride === 'boolean')
+    && (value.customMode === undefined || oneOf(value.customMode, ['standard', 'failure', 'drop']))
     && (value.dropGroupId === undefined || (typeof value.dropGroupId === 'string' && value.dropGroupId.length <= 100))
     && (value.dropStage === undefined || (Number.isInteger(value.dropStage) && Number(value.dropStage) >= 0 && Number(value.dropStage) <= 10));
 }
@@ -64,12 +74,17 @@ function validateExercise(value: unknown): value is LoggedExercise {
   if (!isObject(value)) return false;
   return typeof value.slotId === 'string' && value.slotId.length > 0
     && typeof value.exerciseId === 'string' && value.exerciseId.length > 0
-    && ['T1', 'T2a', 'T2b', 'T2c', 'T3a', 'T3b', 'T3c', 'T3d'].includes(String(value.tier))
+    && oneOf(value.tier, ['T1', 'T2a', 'T2b', 'T2c', 'T3a', 'T3b', 'T3c', 'T3d'])
     && (value.loadNotation === undefined || (typeof value.loadNotation === 'string'
       && ['barbell_total', 'per_dumbbell', 'machine_stack', 'cable_stack', 'added_bodyweight', 'unspecified'].includes(value.loadNotation)))
     && typeof value.exerciseName === 'string' && value.exerciseName.trim().length > 0
-    && ['work', 'rest', 'test', 'omitted'].includes(String(value.status))
+    && oneOf(value.status, ['work', 'rest', 'test', 'omitted'])
     && (value.userNote === undefined || (typeof value.userNote === 'string' && value.userNote.length <= 500))
+    && (value.manualLoadDecisionPending === undefined || typeof value.manualLoadDecisionPending === 'boolean')
+    && (value.manualBackoffLoad === undefined || finiteNonNegative(value.manualBackoffLoad))
+    && (value.achievedRMWeight === undefined || finiteNonNegative(value.achievedRMWeight))
+    && (value.achievedRMReps === undefined || (Number.isInteger(value.achievedRMReps) && Number(value.achievedRMReps) >= 0))
+    && (value.warmupsDone === undefined || (Array.isArray(value.warmupsDone) && value.warmupsDone.every(id => typeof id === 'string')))
     && Array.isArray(value.sets)
     && value.sets.every(validateSet)
     && uniqueIds(value.sets as LoggedSet[], (item) => item.setId)
@@ -80,9 +95,11 @@ function validateExercise(value: unknown): value is LoggedExercise {
 
 /** `isExtra` is only ever `true`. An extra uses the `extra-` slot id (so it can't collide with a program slot) and straight sets only. */
 function validateExtraShape(value: Record<string, unknown>): boolean {
-  if (value.isExtra === undefined) return !String(value.slotId).startsWith('extra-');
+  if (typeof value.slotId !== 'string') return false;
+  if (value.isExtra === undefined) return !value.slotId.startsWith('extra-');
   return value.isExtra === true
-    && String(value.slotId).startsWith('extra-')
+    && value.slotId.startsWith('extra-')
+    && value.status === 'work'
     && (value.sets as Array<{ type?: unknown }>).every((set) => set.type === 'straight');
 }
 
@@ -109,7 +126,7 @@ function validateLoadBasis(value: unknown): boolean {
 function validateProgramSet(value: unknown): boolean {
   if (!isObject(value)) return false;
   return Number.isInteger(value.setNumber) && Number(value.setNumber) > 0
-    && ['rm_target', 'backoff', 'straight', 'mrs', 'test'].includes(String(value.type))
+    && oneOf(value.type, ['rm_target', 'backoff', 'straight', 'mrs', 'test'])
     && Number.isInteger(value.prescribedReps) && Number(value.prescribedReps) >= 0
     && validateLoadBasis(value.loadBasis)
     && (value.percentage === undefined || (typeof value.percentage === 'number' && value.percentage > 0 && value.percentage <= 1))
@@ -121,10 +138,10 @@ function validatePrescriptionExercise(value: unknown, week: number, day: number)
   return typeof value.slotId === 'string' && value.slotId.length > 0
     && typeof value.exerciseId === 'string' && value.exerciseId.length > 0
     && value.week === week && value.day === day
-    && ['T1', 'T2a', 'T2b', 'T2c', 'T3a', 'T3b', 'T3c', 'T3d'].includes(String(value.tier))
+    && oneOf(value.tier, ['T1', 'T2a', 'T2b', 'T2c', 'T3a', 'T3b', 'T3c', 'T3d'])
     && typeof value.exerciseName === 'string' && value.exerciseName.trim().length > 0
-    && ['work', 'rest', 'test', 'omitted'].includes(String(value.status))
-    && ['rm_backoff', 'straight', 'mrs', 'test', 'rest', 'omitted'].includes(String(value.setType))
+    && oneOf(value.status, ['work', 'rest', 'test', 'omitted'])
+    && oneOf(value.setType, ['rm_backoff', 'straight', 'mrs', 'test', 'rest', 'omitted'])
     && Number.isInteger(value.setCount) && Number(value.setCount) >= 0
     && (value.repTarget === null || (Number.isInteger(value.repTarget) && Number(value.repTarget) >= 0))
     && Array.isArray(value.prescribedSets)
@@ -146,7 +163,7 @@ function validatePrescriptionSnapshot(value: unknown, week: number, day: number)
 
 function validateSession(value: unknown, profileIds: Set<string>): value is WorkoutSession {
   if (!isObject(value)) return false;
-  return typeof value.sessionId === 'string'
+  return typeof value.sessionId === 'string' && value.sessionId.trim().length > 0
     && (value.workoutKind === undefined || value.workoutKind === 'program' || value.workoutKind === 'custom')
     && (value.customName === undefined || (typeof value.customName === 'string' && value.customName.trim().length > 0 && value.customName.length <= 60))
     && (value.customTemplateId === undefined || (typeof value.customTemplateId === 'string' && value.customTemplateId.length <= 100))
@@ -158,10 +175,14 @@ function validateSession(value: unknown, profileIds: Set<string>): value is Work
     && Number.isInteger(value.day) && Number(value.day) >= 1 && Number(value.day) <= 4
     && finiteNonNegative(value.startTime)
     && finiteNonNegative(value.updatedTime)
+    && (value.completedTime === undefined || finiteNonNegative(value.completedTime))
+    && (value.advancedAt === undefined || finiteNonNegative(value.advancedAt))
+    && (value.isEditingCompleted === undefined || typeof value.isEditingCompleted === 'boolean')
+    && (value.isDemo === undefined || typeof value.isDemo === 'boolean')
     && (value.timer === undefined || (isObject(value.timer)
       && finiteNonNegative(value.timer.accumulatedMs)
       && (value.timer.runningSince === null || finiteNonNegative(value.timer.runningSince))))
-    && ['active', 'partial', 'completed', 'skipped'].includes(String(value.status))
+    && oneOf(value.status, ['active', 'partial', 'completed', 'skipped'])
     && typeof value.isPartial === 'boolean'
     && typeof value.isSkipped === 'boolean'
     && validatePrescriptionSnapshot(value.prescriptionSnapshot, Number(value.week), Number(value.day))
@@ -203,7 +224,7 @@ function validateCustomTemplates(value: unknown): value is CustomWorkoutTemplate
         || !Array.isArray(exercise.sets) || exercise.sets.length < 1 || exercise.sets.length > 30) return false;
       exerciseIds.add(exercise.id);
       return exercise.sets.every((set) => isObject(set) && typeof set.id === 'string'
-        && ['standard', 'failure', 'drop'].includes(String(set.mode))
+        && oneOf(set.mode, ['standard', 'failure', 'drop'])
         && Number.isInteger(set.reps) && Number(set.reps) >= 0 && Number(set.reps) <= 200
         && (set.stages === undefined || (Number.isInteger(set.stages) && Number(set.stages) >= 2 && Number(set.stages) <= 5)));
     });
@@ -218,7 +239,7 @@ function validateProfile(value: unknown): value is UserProfile {
     && (value.unit === 'lb' || value.unit === 'kg')
     && finiteNonNegative(value.equipmentIncrement) && Number(value.equipmentIncrement) > 0
     && finiteNonNegative(value.barbellWeight)
-    && ['minimal', 'warm', 'playful', 'off'].includes(String(value.tone))
+    && oneOf(value.tone, ['minimal', 'warm', 'playful', 'off'])
     && Number.isInteger(value.currentWeek) && Number(value.currentWeek) >= 1 && Number(value.currentWeek) <= 12
     && Number.isInteger(value.currentDay) && Number(value.currentDay) >= 1 && Number(value.currentDay) <= 4
     && validateTmRecord(value.trainingMaxes)
@@ -229,8 +250,8 @@ function validateProfile(value: unknown): value is UserProfile {
     && (value.customWorkoutTemplates === undefined || validateCustomTemplates(value.customWorkoutTemplates))
     && (value.avatar === undefined || isValidAvatar(value.avatar))
     && (value.colorTheme === undefined || isColorTheme(value.colorTheme))
-    && (value.appearanceMode === undefined || ['system', 'light', 'dark'].includes(String(value.appearanceMode)))
-    && (value.seasonalTheme === undefined || ['none', 'halloween', 'winter', 'valentine'].includes(String(value.seasonalTheme)))
+    && (value.appearanceMode === undefined || oneOf(value.appearanceMode, ['system', 'light', 'dark']))
+    && (value.seasonalTheme === undefined || oneOf(value.seasonalTheme, ['none', 'halloween', 'winter', 'valentine']))
     && (value.birthdayMonth === undefined || (Number.isInteger(value.birthdayMonth) && Number(value.birthdayMonth) >= 1 && Number(value.birthdayMonth) <= 12))
     && (value.birthdayDay === undefined || (Number.isInteger(value.birthdayDay) && Number(value.birthdayDay) >= 1 && Number(value.birthdayDay) <= 31))
     && (value.lastBirthdayCelebrationYear === undefined || (Number.isInteger(value.lastBirthdayCelebrationYear) && Number(value.lastBirthdayCelebrationYear) >= 2000 && Number(value.lastBirthdayCelebrationYear) <= 3000))
@@ -245,7 +266,7 @@ function validateRun(value: unknown, profileIds: Set<string>): value is RunSessi
     && typeof value.durationSeconds === 'number' && Number.isFinite(value.durationSeconds) && value.durationSeconds > 0
     && typeof value.distanceMeters === 'number' && Number.isFinite(value.distanceMeters) && value.distanceMeters > 0
     && (value.distanceUnit === 'mi' || value.distanceUnit === 'km')
-    && ['easy', 'tempo', 'intervals', 'long', 'other'].includes(String(value.runType))
+    && oneOf(value.runType, ['easy', 'tempo', 'intervals', 'long', 'other'])
     && (value.effort === undefined || (Number.isInteger(value.effort) && Number(value.effort) >= 1 && Number(value.effort) <= 10))
     && (value.notes === undefined || (typeof value.notes === 'string' && value.notes.length <= 500))
     && (value.source === 'manual' || value.source === 'strava')
@@ -261,11 +282,63 @@ function uniqueIds<T>(items: T[], getId: (item: T) => string): boolean {
   return new Set(ids).size === ids.length;
 }
 
+/** Compare work to the saved prescription, independent of today's program, order and profile settings. */
+function hasPrescribedWork(session: WorkoutSession): boolean {
+  const { exercises, settingsSnapshot, prescriptionSnapshot } = session;
+  if (!exercises.length || exercises.some(row => row.sets.some(set => set.unit !== settingsSnapshot.unit))) return false;
+  if (session.workoutKind === 'custom') {
+    // Custom sessions carry a placeholder day. Their template rows are the actual required work.
+    return exercises.every(row => row.isExtra && row.status === 'work' && row.sets.length > 0);
+  }
+  const slots = new Map(prescriptionSnapshot.exercises.map(slot => [slot.slotId, slot]));
+  if (!prescriptionSnapshot.exercises.some(slot => slot.setCount > 0)) return false;
+  for (const row of exercises) {
+    if (row.isExtra) {
+      // Draft extras can have blanks. Finalizing a program workout keeps only logged extras.
+      if (session.status !== 'active' && (!row.sets.length || row.sets.some(set => !set.completed))) return false;
+      continue;
+    }
+    const slot = slots.get(row.slotId);
+    if (!slot || slot.exerciseId !== row.exerciseId || slot.tier !== row.tier || slot.status !== row.status
+      || slot.setCount !== row.sets.length || (slot.status === 'work' || slot.status === 'test') !== (slot.setCount > 0)) return false;
+    if (!slot.prescribedSets.every((target, index) => {
+      const set = row.sets[index];
+      return target.setNumber === index + 1 && set.setId === `${slot.slotId}-s${target.setNumber}`
+        && set.type === target.type && set.prescribedReps === target.prescribedReps;
+    })) return false;
+    slots.delete(row.slotId);
+  }
+  return slots.size === 0;
+}
+
+function consistentHistory(session: WorkoutSession): boolean {
+  if (session.isDemo || session.isEditingCompleted || !session.completedTime || !hasPrescribedWork(session)) return false;
+  if (session.isSkipped !== (session.status === 'skipped') || session.isPartial !== (session.status === 'partial')) return false;
+  if (session.isSkipped) {
+    return session.workoutKind !== 'custom' && session.exercises.every(row => row.sets.every(set => !set.completed));
+  }
+  if (session.status !== 'completed' && session.status !== 'partial') return false;
+  return (session.status === 'completed') === allRequiredSetsLogged(session);
+}
+
+/** An editor shares an ID with exactly one saved original. Reps, loads, notes, extras and order can change. */
+function matchesOriginal(draft: WorkoutSession, original: WorkoutSession): boolean {
+  return sameWorkout(draft, original)
+    && (draft.workoutKind ?? 'program') === (original.workoutKind ?? 'program')
+    && draft.customTemplateId === original.customTemplateId
+    && draft.customName === original.customName
+    && draft.completedTime === original.completedTime && draft.advancedAt === original.advancedAt
+    && draft.isPartial === original.isPartial && draft.isSkipped === original.isSkipped
+    && sameStoredValue(draft.prescriptionSnapshot, original.prescriptionSnapshot)
+    && sameStoredValue(draft.settingsSnapshot, original.settingsSnapshot);
+}
+
 function validateBackup(raw: unknown): { ok: true; data: BackupExportData } | { ok: false; message: string } {
   const migrated = migrateBackup(raw);
   if (!migrated.ok) return { ok: false, message: migrated.message };
   const value = migrated.value;
-  if (!Array.isArray(value.profiles) || !Array.isArray(value.sessions) || !Array.isArray(value.activeSessions) || !Array.isArray(value.runs)) {
+  if (value.raw || !finiteNonNegative(value.timestamp) || !Array.isArray(value.profiles) || !value.profiles.length
+    || !Array.isArray(value.sessions) || !Array.isArray(value.activeSessions) || !Array.isArray(value.runs)) {
     return { ok: false, message: 'Backup collections are missing or malformed.' };
   }
   if (!value.profiles.every(validateProfile)) {
@@ -279,10 +352,11 @@ function validateBackup(raw: unknown): { ok: true; data: BackupExportData } | { 
   if (!value.runs.every((item) => validateRun(item, profileIds))) {
     return { ok: false, message: 'At least one run record is malformed.' };
   }
-  if (!value.sessions.every((item) => validateSession(item, profileIds) && item.status !== 'active')) {
+  if (!value.sessions.every((item) => validateSession(item, profileIds) && consistentHistory(item))) {
     return { ok: false, message: 'At least one completed session, exercise, or set is malformed.' };
   }
-  if (!value.activeSessions.every((item) => validateSession(item, profileIds) && item.status === 'active')) {
+  if (!value.activeSessions.every((item) => validateSession(item, profileIds) && item.status === 'active'
+    && !item.isDemo && hasPrescribedWork(item))) {
     return { ok: false, message: 'At least one active session is malformed.' };
   }
   const sessions = value.sessions as WorkoutSession[];
@@ -294,9 +368,18 @@ function validateBackup(raw: unknown): { ok: true; data: BackupExportData } | { 
   if (!uniqueIds(activeSessions, (item) => item.profileId)) {
     return { ok: false, message: 'The backup contains more than one active session for a profile.' };
   }
-  const completedIds = new Set(sessions.map((item) => item.sessionId));
-  if (activeSessions.some((item) => completedIds.has(item.sessionId))) {
-    return { ok: false, message: 'A session ID appears in both active and completed collections.' };
+  const originals = new Map(sessions.map(item => [item.sessionId, item]));
+  const cycles = new Map(profiles.map(item => [item.id, profileCycleId(item)]));
+  for (const draft of activeSessions) {
+    const original = originals.get(draft.sessionId);
+    if (draft.isEditingCompleted) {
+      if (!original || !matchesOriginal(draft, original)) {
+        return { ok: false, message: 'A history edit is missing its matching original workout.' };
+      }
+    } else if (original || draft.isSkipped || draft.isPartial || draft.completedTime !== undefined
+      || draft.advancedAt !== undefined || cycleOf(draft) !== cycles.get(draft.profileId)) {
+      return { ok: false, message: 'An active workout conflicts with saved history or its profile.' };
+    }
   }
   if (!uniqueIds(runs, (item) => item.runId)) {
     return { ok: false, message: 'The backup contains duplicate run IDs.' };
@@ -345,6 +428,35 @@ function checkStart(next: WorkoutSession, profile?: UserProfile, history?: Worko
   } else if (history || cycleOf(next) !== profileCycleId(profile)) {
     throw new DraftConflictError();
   }
+}
+
+interface ImportResult {
+  success: boolean;
+  message: string;
+  /** Available only for a valid file colliding with the current device's records. */
+  replace?: () => Promise<ImportResult>;
+}
+
+function collides(before: BackupRows, data: BackupRows): boolean {
+  const owners = new Set(before.profiles.map(item => item.id));
+  const sessions = new Set([...before.sessions, ...before.activeSessions].map(item => item.sessionId));
+  const active = new Set(before.activeSessions.map(item => item.profileId));
+  const runs = new Set(before.runs.map(item => item.runId));
+  const providers = new Set(before.runs.filter(item => item.externalId).map(item => item.source + ':' + item.externalId));
+  return data.profiles.some(item => owners.has(item.id))
+    || [...data.sessions, ...data.activeSessions].some(item => sessions.has(item.sessionId))
+    || data.activeSessions.some(item => active.has(item.profileId))
+    || data.runs.some(item => runs.has(item.runId) || (item.externalId && providers.has(item.source + ':' + item.externalId)));
+}
+
+function checkedCopy(rows: BackupRows): BackupExportData {
+  const file = {
+    app: BACKUP_APP, version: SCHEMA_VERSION, timestamp: Date.now(),
+    profiles: rows.profiles, sessions: rows.sessions, activeSessions: rows.activeSessions, runs: rows.runs,
+  };
+  const checked = validateBackup(JSON.parse(JSON.stringify(file)));
+  if (!checked.ok) throw new Error('Could not create a restorable backup. ' + checked.message);
+  return checked.data;
 }
 
 export class StorageService {
@@ -474,7 +586,7 @@ export class StorageService {
         request.onblocked = () => reject(new Error('Close any other tab or window of this app, then try again.'));
       });
     }
-    try { for (const store of [...STORES, 'quarantine']) localStorage.removeItem(this.key(store)); } catch { /* not available */ }
+    try { for (const store of [...STORES, 'quarantine', 'pre_import_snapshot']) localStorage.removeItem(this.key(store)); } catch { /* not available */ }
   }
 
   /**
@@ -709,6 +821,7 @@ export class StorageService {
       const advanced = inputSession.workoutKind !== 'custom' && !existing && !inputSession.advancedAt && !inputSession.isEditingCompleted;
       if (advanced && cycleOf(inputSession) !== profileCycleId(stored)) throw new DraftConflictError();
       const session = { ...inputSession, advancedAt: advanced ? (inputSession.completedTime ?? Date.now()) : (existing?.advancedAt ?? inputSession.advancedAt) };
+      if (session.isEditingCompleted) session.isEditingCompleted = false;
       const profile = advanced ? { ...stored, ...(position ?? nextProgramPosition(stored)) } : stored;
       return {
         result: { session, profile, advanced },
@@ -849,121 +962,82 @@ export class StorageService {
     });
   }
 
+  /** Export one committed snapshot. Check the serialized form with the same validator used on restore. */
   async exportBackup(): Promise<string> {
-    const [profiles, sessions, activeSessions, runs] = await Promise.all([
-      this.getProfiles(),
-      this.getAll<WorkoutSession>('sessions'),
-      this.getAll<WorkoutSession>('activeSessions'),
-      this.getAll<RunSession>('runs'),
-    ]);
-    const payload: BackupExportData = {
-      version: SCHEMA_VERSION,
-      timestamp: Date.now(),
-      app: BACKUP_APP,
-      profiles,
-      sessions: sessions.filter((item) => !item.isDemo),
-      activeSessions,
-      runs,
-    };
-    return JSON.stringify(payload, null, 2);
+    // A read-only export is still possible in a browser that lacks Web Locks.
+    await this.init();
+    const capture = () => withBackupStore(this.db, this.fallbackPrefix, 'export', before => {
+      const data = checkedCopy(before);
+      return { result: JSON.stringify(data, null, 2) };
+    });
+    if (this.fallback && typeof window !== 'undefined' && !navigator.locks) {
+      await this.writeQueue;
+      return capture();
+    }
+    return this.enqueue(capture);
   }
 
-  async importBackup(
-    jsonString: string,
-    strategy: ImportStrategy = 'reject-duplicates',
-  ): Promise<{ success: boolean; message: string }> {
+  async hasImportUndo(): Promise<boolean> {
+    await this.init();
+    return hasImportCopy(this.db, this.fallbackPrefix);
+  }
+
+  async undoImport(): Promise<ImportResult> {
+    return this.applyImport('undo');
+  }
+
+  async importBackup(jsonString: string, strategy: ImportStrategy = 'reject-duplicates'): Promise<ImportResult> {
     let parsed: unknown;
     try {
       parsed = JSON.parse(jsonString);
-    } catch (error) {
-      return { success: false, message: `Backup JSON could not be parsed: ${(error as Error).message}` };
+    } catch {
+      return { success: false, message: 'Backup JSON could not be parsed. Choose a complete J&T backup file.' };
     }
     const validated = validateBackup(parsed);
     if (!validated.ok) return { success: false, message: validated.message };
-    const data = validated.data;
+    return this.applyImport(strategy, validated.data);
+  }
 
-    return this.enqueue(async () => {
-      if (strategy === 'reject-duplicates') {
-        const [profiles, sessions, activeSessions, runs] = await Promise.all([
-          this.getProfiles(),
-          this.getAll<WorkoutSession>('sessions'),
-          this.getAll<WorkoutSession>('activeSessions'),
-          this.getAll<RunSession>('runs'),
-        ]);
-        const profileIds = new Set(profiles.map((item) => item.id));
-        const sessionIds = new Set([...sessions, ...activeSessions].map((item) => item.sessionId));
-        const activeProfileIds = new Set(activeSessions.map((item) => item.profileId));
-        const runIds = new Set(runs.map((item) => item.runId));
-        const providerIds = new Set(runs.filter((item) => item.externalId).map((item) => `${item.source}:${item.externalId}`));
-        const profileDuplicate = data.profiles.find((item) => profileIds.has(item.id));
-        const sessionDuplicate = [...data.sessions, ...data.activeSessions].find((item) => sessionIds.has(item.sessionId));
-        const activeProfileDuplicate = data.activeSessions.find((item) => activeProfileIds.has(item.profileId));
-        const runDuplicate = data.runs.find((item) => runIds.has(item.runId) || (item.externalId && providerIds.has(`${item.source}:${item.externalId}`)));
-        if (profileDuplicate || sessionDuplicate || activeProfileDuplicate || runDuplicate) {
-          return {
-            success: false,
-            message: `Import stopped before writing because duplicate IDs exist${profileDuplicate ? ` (profile ${profileDuplicate.id})` : ''}${sessionDuplicate ? ` (session ${sessionDuplicate.sessionId})` : ''}${activeProfileDuplicate ? ` (active profile ${activeProfileDuplicate.profileId})` : ''}${runDuplicate ? ` (run ${runDuplicate.runId})` : ''}. Choose explicit replace-all import to overwrite local data.`,
-          };
-        }
+  private async applyImport(
+    mode: ImportStrategy | 'undo',
+    incoming?: BackupExportData,
+    confirmedState?: BackupRows,
+  ): Promise<ImportResult> {
+    return this.enqueue(async () => withBackupStore<ImportResult>(this.db, this.fallbackPrefix, mode, (before, undo) => {
+      let data = incoming;
+      if (mode === 'undo') {
+        if (!undo) return { result: { success: false, message: 'There is no earlier copy to restore.' } };
+        const validated = validateBackup(JSON.parse(JSON.stringify(undo)));
+        if (!validated.ok) return { result: { success: false, message: validated.message } };
+        data = validated.data;
       }
-
-      if (this.fallback) {
-        const names = ['profiles', 'sessions', 'activeSessions', 'runs'] as const;
-        const prior = Object.fromEntries(names.map((name) => [name, localStorage.getItem(this.key(name))]));
-        try {
-          if (strategy === 'replace-all') {
-            localStorage.setItem(this.key('profiles'), JSON.stringify(data.profiles));
-            localStorage.setItem(this.key('sessions'), JSON.stringify(data.sessions));
-            localStorage.setItem(this.key('activeSessions'), JSON.stringify(data.activeSessions));
-            localStorage.setItem(this.key('runs'), JSON.stringify(data.runs));
-          } else {
-            localStorage.setItem(this.key('profiles'), JSON.stringify([...this.fallbackRead<UserProfile[]>('profiles', []), ...data.profiles]));
-            localStorage.setItem(this.key('sessions'), JSON.stringify([...this.fallbackRead<WorkoutSession[]>('sessions', []), ...data.sessions]));
-            localStorage.setItem(this.key('activeSessions'), JSON.stringify([...this.fallbackRead<WorkoutSession[]>('activeSessions', []), ...data.activeSessions]));
-            localStorage.setItem(this.key('runs'), JSON.stringify([...this.fallbackRead<RunSession[]>('runs', []), ...data.runs]));
-          }
-        } catch (error) {
-          names.forEach((name) => prior[name] === null ? localStorage.removeItem(this.key(name)) : localStorage.setItem(this.key(name), prior[name]!));
-          throw error;
-        }
-      } else {
-        await new Promise<void>((resolve, reject) => {
-          const transaction = this.db!.transaction(['profiles', 'sessions', 'activeSessions', 'runs', RECOVERY_STORE], 'readwrite');
-          const profileStore = transaction.objectStore('profiles');
-          const sessionStore = transaction.objectStore('sessions');
-          const activeStore = transaction.objectStore('activeSessions');
-          const runStore = transaction.objectStore('runs');
-          // A synchronous exception (e.g. a clone or quota error) must also roll back any
-          // clears and inserts already scheduled, including the active draft store.
-          try {
-            if (strategy === 'replace-all') {
-              transaction.objectStore(RECOVERY_STORE).clear();
-              profileStore.clear();
-              sessionStore.clear();
-              activeStore.clear();
-              runStore.clear();
-            }
-            // Another tab can create a draft between preflight and the IDB transaction.
-            // Fail on key collisions. A confirmed replacement already cleared these stores.
-            const write = strategy === 'replace-all' ? 'put' : 'add';
-            data.profiles.forEach((item) => profileStore[write](item));
-            data.sessions.forEach((item) => sessionStore[write](item));
-            data.activeSessions.forEach((item) => activeStore[write](item));
-            data.runs.forEach((item) => runStore[write](item));
-          } catch (error) {
-            transaction.abort();
-            reject(error);
-            return;
-          }
-          transaction.oncomplete = () => resolve();
-          transaction.onabort = () => reject(new Error('Import was aborted; local data was not partially replaced.'));
-        });
+      if (!data) throw new Error('No backup was selected.');
+      if (confirmedState && !sameStoredValue(confirmedState, before)) {
+        return { result: { success: false, message: 'Local records changed during confirmation. Review the latest data and import again.' } };
       }
+      if (mode === 'reject-duplicates' && collides(before, data)) {
+        // Never hold an IndexedDB transaction across a user confirmation. Recheck the
+        // exact rows in the replacement transaction, including edits from other tabs.
+        return { result: {
+          success: false,
+          message: 'Import stopped before writing because duplicate IDs exist on this device.',
+          replace: () => this.applyImport('replace-all', data, before),
+        } };
+      }
+      // Keep the original structured clones on this device, including optional
+      // undefined fields used by schedule Undo's exact history comparison.
+      const preserve = mode === 'replace-all' && Object.values(before).some(rows => rows.length)
+        ? { ...checkedCopy(before), ...before } : undefined;
       return {
-        success: true,
-        message: `Imported ${data.profiles.length} profiles, ${data.sessions.length} historical sessions, ${data.activeSessions.length} active sessions, and ${data.runs.length} runs.`,
+        result: {
+          success: true,
+          message: mode === 'undo' ? 'Previous local workouts and settings restored.'
+            : `Imported ${data.profiles.length} profiles, ${data.sessions.length} historical sessions, ${data.activeSessions.length} active sessions, and ${data.runs.length} runs.`,
+        },
+        write: data,
+        preserve,
       };
-    });
+    }));
   }
 
   async destroyForTests(): Promise<void> {

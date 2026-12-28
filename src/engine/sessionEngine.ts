@@ -172,7 +172,8 @@ export function swapExercise(session: WorkoutSession, slotId: string, profile: U
 
   const next = copy(session);
   const settings = next.settingsSnapshot;
-  if (slot.swappedFrom) (settings.exerciseSwaps ??= {})[key] = slot.exerciseId;
+  const preference = profile.exerciseSwaps?.[key];
+  if (slot.swappedFrom && preference) (settings.exerciseSwaps ??= {})[key] = preference;
   else delete settings.exerciseSwaps?.[key];
 
   // A changed profile must not silently change the units or TMs on the other rows.

@@ -127,6 +127,10 @@ export function migrateBackup(raw: unknown): BackupMigration {
   if (raw.version < OLDEST_BACKUP_VERSION) {
     return { ok: false, message: 'This backup is too old to import.' };
   }
+  // Check these before the v2 profile sanitizer can silently discard an invalid plan.
+  if (Array.isArray(raw.profiles) && raw.profiles.some(p => isObject(p) && 'lowerAccessories' in p && !validAccessoryPlans(p.lowerAccessories))) {
+    return { ok: false, message: 'Invalid lower-body preferences. No data was replaced.' };
+  }
   let value: Record<string, unknown> = { ...raw };
   // 2 -> 3: the shape is unchanged; optional profile fields are now checked, and records carry schemaVersion.
   if (value.version === 2) {
@@ -147,9 +151,6 @@ export function migrateBackup(raw: unknown): BackupMigration {
   // No existing exercise or weight is migrated into a preference.
   if (value.version === 6) value = { ...value, version: 7 };
   if (Array.isArray(value.profiles)) {
-    if (value.profiles.some(p => isObject(p) && 'lowerAccessories' in p && !validAccessoryPlans(p.lowerAccessories))) {
-      return { ok: false, message: 'Invalid lower-body preferences. No data was replaced.' };
-    }
     value = { ...value, profiles: value.profiles.map((p) => sanitizeProfile(p)) };
   }
   return { ok: true, value };
