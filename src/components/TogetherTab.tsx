@@ -1,3 +1,5 @@
+import { PartnerCalendar } from './PartnerCalendar';
+import type { PartnerSnapshot } from '../engine/leaderboard';
 import { levelTitle } from '../engine/xp';
 import { BATTERY_FLAIR, TAUNTS, TAUNT_LEVEL, flairById, tauntLevel } from '../lib/perks';
 import { useEffect, useState } from 'react';
@@ -7,7 +9,7 @@ import { ProgressRing } from './ProgressRing';
 import { fmtCount } from '../engine/sessionValidity';
 import { StreakLabel } from './StreakLabel';
 import { Avatar } from './Avatar';
-import type { UserProfile } from '../types';
+import type { UserProfile, WorkoutSession } from '../types';
 
 export interface SyncStatus {
   state: 'idle' | 'syncing' | 'ok' | 'error';
@@ -42,6 +44,10 @@ export interface PairingUi {
 }
 
 interface TogetherTabProps {
+  history?: WorkoutSession[];
+  partnerSnapshots?: PartnerSnapshot[];
+  onSync?: () => Promise<void>;
+  onUpdateProfile?: (next: UserProfile) => Promise<boolean>;
   board: Leaderboard | null;
   /** The lifter who is "you" on this phone. */
   youId: string;
@@ -201,7 +207,8 @@ function lastTrained(s: PartnerStats): { text: string; warn: boolean } {
   return { text: `${s.daysSinceLast} days since last session`, warn: s.daysSinceLast >= 4 };
 }
 
-export function TogetherTab({ board, youId, pairing, profiles, youLevel = 1, onTaunt }: TogetherTabProps) {
+export function TogetherTab({ board, youId, pairing, profiles, youLevel = 1, onTaunt, history, partnerSnapshots, onSync, onUpdateProfile }: TogetherTabProps) {
+  const owner = profiles?.find(profile => profile.id === youId);
   const flairOf = (s: PartnerStats) => (s.batteryUntil !== undefined && s.batteryUntil > Date.now() ? BATTERY_FLAIR : s.flair);
   const personFor = (s: PartnerStats) => {
     const base = profiles?.find((p) => p.id === s.profileId)
@@ -256,6 +263,9 @@ export function TogetherTab({ board, youId, pairing, profiles, youLevel = 1, onT
             )}
           </section>
 
+          {owner && history && <PartnerCalendar key={JSON.stringify([owner.id, pairing.code])}
+            profile={owner} history={history} partner={pairing.code ? partnerSnapshots?.[0] : undefined}
+            code={pairing.code} onSync={onSync} onUpdateProfile={onUpdateProfile} />}
           <section className="card leaderboard">
             <h2 className="font-black text-ink mb-3">Leaderboard</h2>
             <div className="overflow-x-auto">

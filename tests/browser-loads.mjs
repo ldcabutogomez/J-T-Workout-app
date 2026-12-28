@@ -180,8 +180,12 @@ try {
     assert.equal(logged.settingsSnapshot.variationTrainingMaxes['front-squat:1'], 175);
     await page.reload();
     await button(top, 'Undo set 1').tap();
-    await saved(page);
+    await page.getByText('Unlogged input', { exact: true }).waitFor();
     await expectValue(fields.first(), '');
+    // An explicit zero survives reload and undo without changing the committed load.
+    assert.deepEqual(await values(fields), ['', '0', '125', '125']);
+    assert.equal((await read(page)).exercises[0].sets[1].load, 125);
+    await button(top, 'Use 125 lb instead').tap();
     assert.deepEqual(await values(fields), ['', '125', '125', '125']);
     await fields.first().fill('100');
     await button(top, 'Log set').first().tap();
@@ -272,7 +276,7 @@ try {
     assert.equal(await picker.locator('option[value=""]').evaluate(option => option.disabled), true);
     await button(page, 'Start workout').tap();
     await saved(page);
-    assert.equal(await slot(page, 'd2-t2a').locator('option[value=""]').evaluate(option => option.disabled), true);
+    assert.equal(await slot(page, 'd2-t2a').getByLabel('Swap Close Grip Bench').locator('option[value=""]').evaluate(option => option.disabled), true);
     await page.context().close();
     console.log('PASS an occupied original is unavailable before and during a workout');
   }

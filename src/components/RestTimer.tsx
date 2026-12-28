@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Timer, X } from 'lucide-react';
 import { feedback } from '../lib/feedback';
 import { useDialog } from '../lib/useDialog';
@@ -9,6 +10,7 @@ export interface RestRequest {
 }
 
 interface RestTimerProps {
+  focusTarget?: HTMLDivElement | null;
   /** Bump `id` to start a rest countdown without opening the panel (auto-start after a set). */
   restRequest?: RestRequest | null;
   /** Completed-set count; any change (a set logged or undone) acknowledges a finished rest. */
@@ -21,6 +23,7 @@ interface RestTimerProps {
 }
 
 export const RestTimer: React.FC<RestTimerProps> = ({
+  focusTarget,
   restRequest = null,
   setsLogged = 0,
   defaultT1Sec = 240, // 4:00 (T1: 3-5 min)
@@ -32,11 +35,10 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   // One-time cleanup of the old shared key, which any profile on this phone could pick up.
   useEffect(() => { try { localStorage.removeItem('jnt2_active_timer_target'); } catch { /* storage unavailable */ } }, []);
   const [targetEndTimestamp, setTargetEndTimestamp] = useState<number | null>(() => {
-    const saved = localStorage.getItem(timerKey);
-    if (saved) {
-      const end = Number(saved);
-      if (end > Date.now()) return end;
-    }
+    try {
+      const end = Number(localStorage.getItem(timerKey));
+      if (Number.isFinite(end) && end > Date.now()) return end;
+    } catch { /* The live timer also works without persistent storage. */ }
     return null;
   });
 
@@ -55,12 +57,12 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   // Sync remaining seconds with timestamp even after app backgrounding
   useEffect(() => {
     if (!targetEndTimestamp) {
-      localStorage.removeItem(timerKey);
+      try { localStorage.removeItem(timerKey); } catch { /* memory only */ }
       setSecondsRemaining(0);
       return;
     }
 
-    localStorage.setItem(timerKey, targetEndTimestamp.toString());
+    try { localStorage.setItem(timerKey, targetEndTimestamp.toString()); } catch { /* memory only */ }
 
     const updateTimer = () => {
       const rem = Math.max(0, Math.round((targetEndTimestamp - Date.now()) / 1000));
@@ -68,7 +70,6 @@ export const RestTimer: React.FC<RestTimerProps> = ({
 
       if (rem <= 0) {
         setTargetEndTimestamp(null);
-        localStorage.removeItem(timerKey);
         feedback('timerEnd');
         setRestDone(true);
       }
@@ -109,7 +110,6 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   const cancelTimer = () => {
     setRestDone(false);
     setTargetEndTimestamp(null);
-    localStorage.removeItem(timerKey);
     setSecondsRemaining(0);
   };
 
@@ -124,6 +124,12 @@ export const RestTimer: React.FC<RestTimerProps> = ({
 
   return (
     <div className="coast-rest" data-open={isOpen} data-running={isRunning || restDone}>
+      {focusTarget && createPortal(
+        <button type="button" className="focus-rest" data-running={isRunning} onClick={() => setIsOpen(true)} aria-label="Open rest timer">
+          <span className="focus-clock" style={{ background: `conic-gradient(var(--color-accent-ink) ${progress * 360}deg, var(--color-line) 0)` }}><Timer aria-hidden size={16} /></span>
+          <span>Rest<strong>{isRunning ? formatTime(secondsRemaining) : restDone ? 'Ready' : 'Start'}</strong></span>
+        </button>, focusTarget
+      )}
       <div role="status" aria-live="polite" className="sr-only">{restDone ? 'Rest complete. Ready for the next set.' : ''}</div>
       {restDone && !isRunning && !isOpen && (
         <div className="rest-complete mb-2 rounded-2xl bg-ok px-3 py-2 text-right text-xs font-black text-on-accent shadow-lg animate-pop">Rest complete · ready for the next set</div>
@@ -215,7 +221,7 @@ export const RestTimer: React.FC<RestTimerProps> = ({
             </button>
           )}
         </div>
-      ) : (
+      ) : !focusTarget && (
         <button
           onClick={() => setIsOpen(true)}
           className={`flex items-center gap-2.5 px-4 py-3 rounded-full font-bold shadow-sm transition-all border active:scale-95 ${

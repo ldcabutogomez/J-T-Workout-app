@@ -1,3 +1,7 @@
+import type { EquipmentPreferences } from '../engine/equipment';
+import { EquipmentSettings } from './EquipmentSettings';
+import { Personalization } from './Personalization';
+import { CornerSettings } from './Corner';
 import React, { useRef, useState } from 'react';
 import type { EncouragementTone, Gender, UserProfile, WeightUnit, WorkoutSession } from '../types';
 import { exerciseNameFor } from '../program/swapOptions';
@@ -12,6 +16,8 @@ import { WEEKDAY_LABELS, defaultSchedule, normalizeDays, withTrainingDays } from
 import { Avatar, AVATAR_TILE } from './Avatar';
 
 interface SettingsTabProps {
+  history: WorkoutSession[];
+  onSaveEquipment: (equipment: EquipmentPreferences) => Promise<boolean>;
   profiles: UserProfile[];
   activeProfileId: string;
   activeSession: WorkoutSession | null;
@@ -38,7 +44,7 @@ interface SettingsTabProps {
   };
 }
 
-export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitchUser, onAddProfile, onStartNewCycle, recovery, onUpdateProfile, onExportBackup, onImportBackup, level = 1, extra, backupInfo }: SettingsTabProps) {
+export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileId, activeSession, onSwitchUser, onAddProfile, onStartNewCycle, recovery, onUpdateProfile, onExportBackup, onImportBackup, level = 1, extra, backupInfo }: SettingsTabProps) {
   const profile = profiles.find((item) => item.id === activeProfileId) ?? profiles[0];
   const inputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
@@ -102,6 +108,7 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
           <section className="card space-y-3">
             <h2>Appearance</h2>
             <ThemePicker profile={profile} onUpdateProfile={onUpdateProfile} level={level} />
+            <Personalization profile={profile} onUpdate={onUpdateProfile} />
           </section>
 
           <section className="card space-y-3">
@@ -138,6 +145,8 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
             </details>}
           </section>
 
+          <EquipmentSettings key={profile.id + profile.unit} profile={profile} onSave={onSaveEquipment} />
+          <CornerSettings key={profile.id} profile={profile} history={history} />
           <section className="card space-y-3">
             <h2>Profile preferences</h2>
             <label className="block text-sm font-medium text-muted">Lifter name<input value={profile.name} onChange={(event) => onUpdateProfile({ ...profile, name: event.target.value })} className="block w-full mt-1 field" /></label>
@@ -179,14 +188,14 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
             <h2>Local backups</h2>
             {backupInfo && (
               <div className="rounded-xl bg-sunk p-3 text-xs text-ink-2 space-y-1">
-                <p>Last backup · <strong>{backupInfo.lastBackupAt ? new Date(backupInfo.lastBackupAt).toLocaleDateString() : 'never'}</strong>. Save a copy regularly to keep your workouts safe.</p>
+                <p>Last export · <strong>{backupInfo.lastBackupAt ? new Date(backupInfo.lastBackupAt).toLocaleDateString() : 'never'}</strong>. Save a copy regularly to keep your workouts safe.</p>
                 <p>{backupInfo.persisted === true ? 'This phone has agreed to keep the app data safe from automatic cleanup.' : backupInfo.persisted === false ? 'This phone may clear app data if it runs low on space, so backups matter.' : 'Storage protection status is not available here.'}</p>
               </div>
             )}
             {backupInfo?.canRestore && (
               <button type="button" disabled={importing} onClick={undoImport} className="btn-secondary w-full">Undo last replace-all import</button>
             )}
-            <p className="text-xs text-muted">Backups include all local profiles, settings, workout history, drafts, open edits and runs. Device pairing, sign-ins, demos and undo copies stay on this phone. Keep the file private.</p>
+            <p className="text-xs text-muted">Backups include all local profiles, preferences, workout history, drafts, open edits and runs. Unlogged input stays on this phone. Corner health summaries stay out of backups. Device pairing, sign-ins, demos and undo copies stay on this phone. Keep the file private.</p>
             {status && <div role={status.error ? 'alert' : 'status'} className={`p-3 rounded-2xl text-xs ${status.error ? 'bg-bad/10 border border-bad/40 text-bad' : 'bg-ok/10 border border-ok/40 text-ok'}`}>{status.text}</div>}
             <div className="grid grid-cols-2 gap-2"><button disabled={importing} onClick={() => { setStatus(null); onExportBackup(); }} className="btn-secondary"><Download className="inline w-4 h-4 mr-1 text-accent-ink" />Export</button><button disabled={importing} onClick={() => inputRef.current?.click()} className="btn-primary"><Upload className="inline w-4 h-4 mr-1" />Import</button></div>
             <input ref={inputRef} type="file" accept="application/json,.json" onChange={importFile} className="hidden" />
@@ -200,6 +209,8 @@ export function SettingsTab({ profiles, activeProfileId, activeSession, onSwitch
             <Toggle label="Sounds" hint="Short chimes for PRs, finishing, and rest end." checked={profile.soundEnabled ?? true} onChange={(soundEnabled) => { onUpdateProfile({ ...profile, soundEnabled }); if (soundEnabled) window.setTimeout(() => feedback('badge'), 50); }} />
             {wakeLockSupported() && <Toggle label="Keep screen on during workouts" hint="Stops the phone from locking between sets. Turns itself off when you finish." checked={profile.keepScreenOn ?? true} onChange={(keepScreenOn) => onUpdateProfile({ ...profile, keepScreenOn })} />}
             <Toggle label="Large gym mode" hint="Bigger numbers and buttons when logging a set, easier to read and tap mid-lift." checked={profile.largeGymMode ?? false} onChange={(largeGymMode) => onUpdateProfile({ ...profile, largeGymMode })} />
+            <Toggle label="Focus mode" hint="Show one set at a time and advance after it saves. Switch views anytime in a workout." checked={profile.workoutView === 'focus'} onChange={focus => onUpdateProfile({ ...profile, workoutView: focus ? 'focus' : 'full' })} />
+            <Toggle label="Auto-advance in Full view" hint="Scroll to the next set after logging. Focus mode always advances." checked={profile.autoAdvanceFull ?? false} onChange={autoAdvanceFull => onUpdateProfile({ ...profile, autoAdvanceFull })} />
             <Toggle label="Auto-start rest timer" hint="Start a tier-based countdown after each logged set." checked={profile.autoStartRest ?? false} onChange={(autoStartRest) => onUpdateProfile({ ...profile, autoStartRest })} />
             <div>
               <p className="text-sm font-medium text-muted mb-1">Preview</p>

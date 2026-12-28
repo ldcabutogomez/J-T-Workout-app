@@ -1,3 +1,4 @@
+import { sharedPlan, parseSharedPlan, type SharedPlan, type PartnerPlan } from './partnerPlan';
 import type { AvatarColor, ColorTheme, UserProfile, WorkoutSession } from '../types';
 import { AVATAR_COLORS, AVATAR_THUMB_MAX_CHARS, isJpegDataUrl } from '../lib/avatar';
 import { isColorTheme, themeForProfile } from '../lib/theme';
@@ -110,6 +111,8 @@ export const SNAPSHOT_VERSION = 1;
  */
 export interface PartnerSnapshot {
   v: typeof SNAPSHOT_VERSION;
+  /** Opt-in, pairing-only calendar and monthly totals. Never part of community snapshots. */
+  pair?: SharedPlan;
   deviceId: string;
   profileId: string;
   name: string;
@@ -178,7 +181,7 @@ export function snapshotFromHistory(
   history: WorkoutSession[],
   now: number,
   deviceId = 'local',
-  live?: { activeSession?: WorkoutSession | null },
+  live?: { activeSession?: WorkoutSession | null; pair?: PartnerPlan },
 ): PartnerSnapshot {
   // Partial workouts count toward volume, PRs and session totals; the weekly numbers below weight them by sets finished.
   const counted = history.filter(countsTowardStats);
@@ -249,8 +252,14 @@ export function snapshotFromHistory(
     updatedAt: now,
   };
   if (live && profile.shareLive !== false) Object.assign(snapshot, liveFields(profile, history, now, live.activeSession ?? null));
+  if (live?.pair) snapshot.pair = sharedPlan(profile, history, now, live.pair, derived);
   // Stay well under the server's cap: the thumbnail is the one big optional piece, so it goes first.
-  if (JSON.stringify(snapshot).length > SNAPSHOT_SOFT_LIMIT && snapshot.avatar?.thumb) snapshot.avatar = { color: snapshot.avatar.color };
+  const bytes = () => new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
+  // Two arrays of calendar dates can cost more in PostgreSQL jsonb than
+  // their wire representation. Leave extra room before attaching a photo.
+  const photoBudget = snapshot.pair ? 5800 : SNAPSHOT_SOFT_LIMIT;
+  if (snapshot.avatar?.thumb && bytes() > photoBudget) snapshot.avatar = { color: snapshot.avatar.color };
+  if (snapshot.pair && bytes() > SNAPSHOT_SOFT_LIMIT) delete snapshot.pair;
   return snapshot;
 }
 
@@ -419,6 +428,8 @@ const int = (value: unknown, min: number, max: number): number | null =>
  */
 function parseExtras(r: Record<string, unknown>): Partial<PartnerSnapshot> {
   const out: Partial<PartnerSnapshot> = {};
+  const plan = parseSharedPlan(r.pair);
+  if (plan) out.pair = plan;
   if (r.avatar && typeof r.avatar === 'object') {
     const a = r.avatar as Record<string, unknown>;
     const avatar: { thumb?: string; color?: AvatarColor } = {};

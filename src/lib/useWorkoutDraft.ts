@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { reconcilePendingSetEdits } from './pendingSetEdits';
 import { dbService, DraftConflictError } from '../storage/db';
 import type { WorkoutSession, UserProfile } from '../types';
 
@@ -39,6 +40,7 @@ export function useWorkoutDraft() {
   }, [saving]);
 
   function publish(value: Draft) {
+    if (value) reconcilePendingSetEdits(value, committed.current);
     committed.current = value;
     setActive(value);
   }

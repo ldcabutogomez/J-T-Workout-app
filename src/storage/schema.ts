@@ -1,3 +1,6 @@
+import { cleanEquipment } from '../engine/equipment';
+import { cleanTraining } from '../engine/training';
+import { cleanWallpaper, cleanDashboardOrder } from '../lib/personalization';
 import { validAccessoryPlans } from '../program/lowerAccessories';
 import type { BackupExportData, UserProfile } from '../types';
 
@@ -9,9 +12,11 @@ import type { BackupExportData, UserProfile } from '../types';
  *   5: profiles can store the gender used by activity muscle maps.
  *   6: profiles can store appearance, birthday, exercise order, and custom workout templates.
  *   7: optional per-day accessories with an explicit load unit and notation.
+ *   8: optional workout view and Full view auto-advance preferences.
+ *   9: local gym, display, training preferences and optional superset pairings.
  * Add a step to `migrateBackup` / `sanitizeProfile` whenever the shape changes, never edit an old one.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 9;
 export const BACKUP_APP = 'GZCL_Jacked_And_Tan_2_Partner_Engine';
 /** Oldest backup version this build can still read. */
 export const OLDEST_BACKUP_VERSION = 2;
@@ -41,6 +46,12 @@ const OPTIONAL_PROFILE_FIELDS: Record<string, Clean> = {
   autoStartRest: bool,
   keepScreenOn: bool,
   largeGymMode: bool,
+  workoutView: value => value === 'focus' || value === 'full' ? value : undefined,
+  autoAdvanceFull: bool,
+  equipment: cleanEquipment,
+  training: cleanTraining,
+  wallpaper: cleanWallpaper,
+  dashboardOrder: cleanDashboardOrder,
   shareLive: bool,
   appearanceMode: (value) => (value === 'system' || value === 'light' || value === 'dark' ? value : undefined),
   seasonalTheme: (value) => (value === 'none' || value === 'halloween' || value === 'winter' || value === 'valentine' ? value : undefined),
@@ -150,6 +161,9 @@ export function migrateBackup(raw: unknown): BackupMigration {
   }
   // No existing exercise or weight is migrated into a preference.
   if (value.version === 6) value = { ...value, version: 7 };
+  // Existing lifters keep the full logger and can opt into automatic scrolling.
+  if (value.version === 7) value = { ...value, version: 8 };
+  if (value.version === 8) value = { ...value, version: 9 };
   if (Array.isArray(value.profiles)) {
     value = { ...value, profiles: value.profiles.map((p) => sanitizeProfile(p)) };
   }

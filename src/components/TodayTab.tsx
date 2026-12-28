@@ -1,3 +1,6 @@
+import type { DashboardCard } from '../lib/personalization';
+import { CornerCard } from './Corner';
+import { SupersetPicker } from './SupersetPicker';
 import { AccessoryButtons, AccessorySheet } from './AccessorySheet';
 import type { AccessoryChange, LowerId } from '../program/lowerAccessories';
 import { prescriptionSummary } from '../program/prescriptionSummary';
@@ -7,13 +10,17 @@ import { groupOfDay } from '../engine/schedule';
 import { historyKey } from '../engine/extras';
 import { AddExerciseSheet } from './AddExerciseSheet';
 import { programExercises, requiredExercises } from '../engine/extras';
+import type { SaveEquipment } from './EquipmentSettings';
+import { ExerciseHistory, HistoryTrigger } from './ExerciseHistory';
+import { exerciseSetup, lastSetWeight, stepWeight, type GymProfile } from '../engine/equipment';
+import type { Movement } from '../engine/movementHistory';
 import { PlateCalculatorModal } from './PlateCalculatorModal';
 import { setInputProblem } from '../lib/setInput';
 import React, { useEffect, useRef, useState } from 'react';
 import type { LoggedExercise, LoggedSet, RunSession, SourceReference, UserProfile, WorkoutSession } from '../types';
 import { getDayPrescription } from '../engine/jnt2Engine';
 import { missingTrainingMaxes } from '../engine/sessionEngine';
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, CalendarPlus, Clock3, Dumbbell, Check, ChevronDown, Footprints, GripVertical, HelpCircle, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { Maximize, Minimize, AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, CalendarPlus, Clock3, Dumbbell, Check, ChevronDown, Footprints, GripVertical, HelpCircle, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { priorContext } from '../engine/encouragement';
 import { useDialog } from '../lib/useDialog';
 import { warmupSets } from '../engine/warmup';
@@ -33,6 +40,14 @@ import { fromDateKey, type NextWorkout } from '../engine/schedule';
 import type { CoachMessage } from '../engine/coach';
 import { SessionOutlook, RunningCard } from './TodayDashboard';
 import '../today.css';
+import '../focus.css';
+import '../equipment.css';
+import { FocusPreview } from './FocusPreview';
+import { WorkoutEstimate } from './WorkoutEstimate';
+import { ExerciseNavigator } from './ExerciseNavigator';
+import { useWorkoutNavigation } from '../lib/useWorkoutNavigation';
+import { usePendingInput } from '../lib/usePendingInput';
+import { pendingDecisionKey, pendingSetKey } from '../lib/pendingSetEdits';
 import { computeTotalVolume } from '../engine/achievements';
 import { liveMusclesForWorkout } from '../engine/muscles';
 import { AnatomyMap } from './AnatomyMap';
@@ -41,6 +56,8 @@ import { useDragMove } from '../lib/useDragMove';
 import { ExerciseHowTo } from './ExerciseHowTo';
 
 interface TodayTabProps {
+  onSaveEquipment: SaveEquipment;
+  onPair: (slot: string, partner?: string) => void;
   /** Exercises the lifter adds to the workout themselves. */
   extras?: {
     onCustomize: (change: AccessoryChange) => Promise<void>;
@@ -54,8 +71,11 @@ interface TodayTabProps {
   profile: UserProfile | null;
   activeSession: WorkoutSession | null;
   onStartWorkout: () => void;
-  onLogSet: (slotId: string, setId: string, reps: number, load: number, rir: number, amrapDeclined?: boolean) => void;
-  onUndoSet: (slotId: string, setId: string) => void;
+  saving: boolean;
+  onViewChange: (view: 'full' | 'focus') => void;
+  restMountRef: React.Ref<HTMLDivElement>;
+  onLogSet: (slotId: string, setId: string, reps: number, load: number, rir: number, amrapDeclined?: boolean) => Promise<boolean>;
+  onUndoSet: (slotId: string, setId: string) => Promise<boolean>;
   onBackoffDecision: (slotId: string, load: number) => void;
   onCompleteWorkout: () => void;
   onDiscardActiveWorkout: () => void;
@@ -92,11 +112,14 @@ function formatSources(refs: SourceReference[]): string {
 }
 
 export function TodayTab({
+  onSaveEquipment,
+  onPair,
   extras,
   onStartNewCycle,
   profile,
   activeSession,
   onStartWorkout,
+  saving, onViewChange, restMountRef,
   onLogSet,
   onUndoSet,
   onBackoffDecision,
@@ -126,8 +149,10 @@ export function TodayTab({
   onOpenProgress,
 }: TodayTabProps) {
   const [showHelp, setShowHelp] = useState(false);
-  // The weight the plate calculator is open for, or null when it is closed.
-  const [plateTarget, setPlateTarget] = useState<number | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<Movement>();
+  const [plateTarget, setPlateTarget] = useState<{
+    targetWeight: number; barbellWeight: number; barName?: string; previousWeight?: number; gym?: GymProfile;
+  }>();
   const [customizing, setCustomizing] = useState<LowerId | 'all' | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [reopened, setReopened] = useState<Record<string, boolean>>({});
@@ -144,8 +169,12 @@ export function TodayTab({
     canDrop: (key, target) => key !== target && Boolean(activeSession?.exercises.some((exercise) => exercise.slotId === target)),
     onDrop: onReorderExercise,
   });
+  const focus = profile?.workoutView === 'focus' && !activeSession?.isEditingCompleted;
+  const navigation = useWorkoutNavigation(activeSession, focus, !!profile?.autoAdvanceFull);
   if (!profile) return <div className="p-6 text-center text-muted">Loading local profiles…</div>;
 
+  const sheet = historyTarget && <ExerciseHistory movement={historyTarget} history={history} profile={profile}
+    activeSession={activeSession} onSave={onSaveEquipment} onClose={() => setHistoryTarget(undefined)} />;
   const current = activeSession ?? next;
   const lower = current && groupOfDay(current.day) === 'legs' && !activeSession?.isEditingCompleted && activeSession?.workoutKind !== 'custom';
   const programmed = lower && (activeSession ? programExercises(activeSession) : getDayPrescription(current.week, current.day, profile).exercises);
@@ -167,18 +196,12 @@ export function TodayTab({
     const whenText = !slot.date ? '' : slot.reason === 'today' ? 'Today' : slot.reason === 'missed' ? `Missed · was ${fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long' })}` : fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
     const primary = prescription.exercises[0];
     const title = primary.swappedFrom ? `Day ${slot.day} — ${primary.exerciseName}` : prescription.title;
-    return (
-      <div className="today-dashboard">
-        {editor}
-        <div className="today-intro">
-          <h1 className="coast-title">
-            {done ? 'Cycle complete.' : groupOfDay(slot.day) === 'legs' ? 'Lower body.' : 'Upper body.'}{' '}
-            <span className="text-accent-ink">{done ? 'All 12 weeks.' : primary.exerciseName}</span>
-          </h1>
-          <p className="coast-subtitle">{done ? 'Your finished cycle stays in history.' : `Week ${slot.week} of 12 · Day ${slot.day} of 4`}</p>
-        </div>
-
+    const cards: Record<DashboardCard, React.ReactNode> = {
+      week: weekStrip,
+      outlook: (
         <SessionOutlook profile={profile} prescription={prescription} onOpenProgram={onOpenProgram} />
+      ),
+      plan: (
         <section className="card today-plan">
           <div className="today-split">
             <h2>{done ? 'Next cycle' : 'Next scheduled session'}</h2>
@@ -215,8 +238,8 @@ export function TodayTab({
             </>
           )}
         </section>
-
-        {weekStrip}
+      ),
+      goal: (
         <section className="card today-goal">
           <div className="today-split">
             <h2>Weekly goal</h2>
@@ -225,8 +248,11 @@ export function TodayTab({
           {streak && <WeekCard profile={profile} streak={streak} battery={battery ?? null} />}
           {coach && onDismissCoach && <CoachCard message={coach} onDismiss={onDismissCoach} />}
         </section>
+      ),
+      runs: (
         <RunningCard runs={runs} onLogRun={onLogRun} />
-
+      ),
+      prescription: (
         <section id="workbook-prescription" className="card today-prescription" tabIndex={-1}>
           <div className="today-split">
             <h2>Workbook prescription</h2>
@@ -238,7 +264,9 @@ export function TodayTab({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-black px-2 py-0.5 rounded bg-sunk text-accent-ink">{slot.tier}</span>
-                    <strong className="text-sm text-ink">{slot.exerciseName}</strong>
+                    <strong className="text-sm text-ink">
+                      <HistoryTrigger movement={{ ...slot, loadNotation: loadNotationFor(slot.exerciseId, slot.exerciseName) }} onOpen={setHistoryTarget} />
+                    </strong>
                     {slot.status !== 'work' && <span className="text-xs uppercase text-muted">{slot.status}</span>}
                   </div>
                   <ExerciseSwap
@@ -259,54 +287,96 @@ export function TodayTab({
             ))}
           </div>
         </section>
+      ),
+    };
+    const order: DashboardCard[] = profile.dashboardOrder ?? ['outlook', 'plan', 'week', 'goal', 'runs', 'prescription'];
+    return (
+      <div className="today-dashboard" data-arranged={!!profile.dashboardOrder}>
+        {sheet}
+        {editor}
+        <div className="today-intro">
+          <h1 className="coast-title">
+            {done ? 'Cycle complete.' : groupOfDay(slot.day) === 'legs' ? 'Lower body.' : 'Upper body.'}{' '}
+            <span className="text-accent-ink">{done ? 'All 12 weeks.' : primary.exerciseName}</span>
+          </h1>
+          <p className="coast-subtitle">{done ? 'Your finished cycle stays in history.' : `Week ${slot.week} of 12 · Day ${slot.day} of 4`}</p>
+        </div>
 
+        {order.map(id => <React.Fragment key={id}>
+          {cards[id]}
+          {id === 'goal' && <CornerCard profile={profile} history={history} week={slot.week} day={slot.day} />}
+        </React.Fragment>)}
         {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
       </div>
     );
   }
 
   const programCount = requiredExercises(activeSession).length;
-  let currentSetId: string | undefined;
-  for (const exercise of activeSession.exercises) {
-    const next = exercise.sets.find((set) => !set.completed && !(exercise.manualLoadDecisionPending && set.type === 'backoff'));
-    if (next) { currentSetId = next.setId; break; }
-  }
+  const { current: step, following, requiredDone } = navigation.flow!;
+  const currentSetId = step?.set.setId;
+  const review = focus && navigation.review && activeSession.exercises.find(item => item.slotId === navigation.review && item.sets.every(set => set.completed));
+  const last = focus && activeSession.exercises.flatMap(exercise => exercise.sets
+    .filter(set => set.completed && set.timestamp != null).map(set => ({ exercise, set })))
+    .reverse().sort((a, b) => b.set.timestamp! - a.set.timestamp!)[0];
+  const undo = (exercise: LoggedExercise, set: LoggedSet) =>
+    navigation.afterCommit(exercise.slotId, set.setId, () => onUndoSet(exercise.slotId, set.setId), false);
 
   return (
-    <div className="session-view">
+    <div className="session-view" data-focus={focus}>
+      {focus && <span className="sr-only" role="status">{review ? 'Reviewing ' + review.exerciseName : step
+        ? step.exercise.exerciseName + (step.decision ? ' · Choose back-off load' : ' · Set ' + (step.exercise.sets.indexOf(step.set) + 1))
+        : 'All sets logged'}</span>}
+      {navigation.open && <ExerciseNavigator session={activeSession} currentSlotId={step?.exercise.slotId}
+        busy={saving} onClose={navigation.close} onReorder={onReorderExercise}
+        onSelect={slotId => {
+          setReopened(items => ({ ...items, [slotId]: true }));
+          navigation.select(slotId);
+        }} />}
+      {sheet}
       {editor}
-      <div className="session-intro">
+      {!focus && <div className="session-intro">
         <h1 className="coast-title">{activeSession.workoutKind === 'custom' ? (activeSession.customName ?? 'Custom workout') : <>Week {activeSession.week} <span className="text-accent-ink">· Day {activeSession.day}</span></>}</h1>
         <div className="coast-subtitle">
           <span>{activeSession.isEditingCompleted ? 'Editing completed history' : 'Workout in progress'}</span>
-          {currentSetId && <button type="button" className="session-jump" onClick={() => {
-            const target = document.querySelector<HTMLElement>('.session-log [data-current="true"]');
-            target?.focus({ preventScroll: true });
-            target?.scrollIntoView({ block: 'center' });
-          }}>Go to set <ArrowDown size={15} aria-hidden /></button>}
+          {step && <button type="button" className="session-jump" onClick={() => navigation.select(step.exercise.slotId)}>Go to set <ArrowDown size={15} aria-hidden /></button>}
         </div>
-      </div>
+      </div>}
       <aside className="session-monitor" aria-label="Workout overview">
-        <SessionProgress session={activeSession} profile={profile} onToggleTimer={onToggleTimer} />
-        <div className="card session-controls">
+        <SessionProgress session={activeSession} profile={profile} history={history} onToggleTimer={onToggleTimer}
+          focus={focus} saving={saving} onNavigate={navigation.show} onViewChange={view => { navigation.resume(); onViewChange(view); }} />
+        {!focus && <div className="card session-controls">
           <div className="flex gap-2">
             <button type="button" onClick={onLogRun} className="btn-secondary flex-1"><Footprints size={17} aria-hidden /> Log a run</button>
             <button type="button" onClick={() => setShowHelp(true)} className="btn-secondary flex-1" aria-label="Set notation help"><HelpCircle size={17} aria-hidden /> Set guide</button>
           </div>
           {customize}
           <p className="mt-3 text-xs text-muted">Sets save automatically with this workout’s prescription and equipment settings.</p>
-        </div>
+        </div>}
       </aside>
       <div className="session-log">
+      {focus && review && <button className="btn-secondary" onClick={navigation.resume}>{step ? 'Return to current set' : 'Return to summary'}</button>}
+      {focus && !review && !step && <section className="card workout-finished" tabIndex={-1}>
+        <Check size={32} aria-hidden className="text-ok" />
+        <h1>All sets logged</h1>
+        <p>Review your sets or finish to save the workout to history.</p>
+        <button type="button" className="btn-primary w-full" onClick={onCompleteWorkout} disabled={saving}>Finish workout</button>
+      </section>}
+      {focus && !review && requiredDone && step && <div className="card focus-optional">
+        <span>Program complete · Optional sets left</span>
+        <button type="button" onClick={onCompleteWorkout} disabled={saving}>Finish workout</button>
+      </div>}
       {activeSession.exercises.map((exercise, exerciseIndex) => {
         const inputKey = `${activeSession.sessionId}:${exercise.slotId}:${exercise.exerciseId}:${exercise.loadNotation}`;
         const accessory = isLowerAccessory(exercise.exerciseId);
         const prior = exercise.isExtra && accessory && exercise.loadNotation
           ? lastExtraSet(history.filter(s => s.profileId === activeSession.profileId), exercise.exerciseId, activeSession.settingsSnapshot.unit, exercise.loadNotation) : null;
-        const isActive = exercise.sets.some((set) => set.setId === currentSetId);
+        const isActive = exercise.slotId === step?.exercise.slotId;
+        if (focus && (review ? exercise !== review : !isActive)) return null;
+        const focused = focus && !review;
+        const custom = activeSession.workoutKind === 'custom';
         // An added exercise stays open so another set can always be added.
         const finished = !exercise.isExtra && exercise.sets.length > 0 && exercise.sets.every((set) => set.completed);
-        if (finished && !reopened[exercise.slotId]) {
+        if (!focus && finished && !reopened[exercise.slotId]) {
           return (
             <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} className="bg-surface border border-ok/40 rounded-2xl animate-pop">
               <button onClick={() => setReopened((value) => ({ ...value, [exercise.slotId]: true }))} aria-expanded={false} className="w-full min-h-12 px-4 flex items-center justify-between gap-3 text-left">
@@ -320,9 +390,44 @@ export function TodayTab({
             </section>
           );
         }
+        const { unit, barbellWeight, equipmentIncrement } = activeSession.settingsSnapshot;
+        const { gym, selected, bar, machine } = exerciseSetup(profile.equipment, exercise, unit);
+        const canUseBar = selected.notation === 'barbell_total';
+        const increment = selected.notation === 'per_dumbbell' ? gym?.dumbbellStep ?? equipmentIncrement : equipmentIncrement;
+        const barWeight = canUseBar ? bar?.weight ?? barbellWeight : barbellWeight;
+        const title = <HistoryTrigger movement={exercise} onOpen={setHistoryTarget} />;
+        const pairing = <SupersetPicker session={activeSession} exercise={exercise} onPair={onPair} busy={saving} />;
+        const swap = !exercise.isExtra && <ExerciseSwap
+          slot={exercise}
+          week={activeSession.week}
+          day={activeSession.day}
+          settings={activeSession.settingsSnapshot}
+          history={history}
+          onSetVariationTm={onSetVariationTm}
+          onClearLoads={onClearLoads && clearLoads}
+          siblings={activeSession.exercises.filter((other) => other.slotId !== exercise.slotId && (other.status === 'work' || other.status === 'test'))}
+          locked={activeSession.isEditingCompleted || exercise.sets.some((set) => set.completed)}
+          lockedReason={activeSession.isEditingCompleted ? 'Swaps are disabled while editing history.' : 'Completed sets stay attached to this exercise, so it cannot be replaced now. Undo them to swap it.'}
+          onSwap={onSwapExercise}
+        />;
+        const setup = accessory && <p className="mt-2 text-sm text-ink-2">
+            <strong>{NOTATION_LABEL[exercise.loadNotation ?? 'unspecified']}</strong>
+            {exercise.exerciseId === 'bulgarian-split-squat' && ' · Reps per leg. Log both legs once.'}
+            {isSetupSpecific(exercise.loadNotation) && ' · Match the previous machine setup.'}
+            {prior && <span className="block">Last set · {prior.load} {activeSession.settingsSnapshot.unit} × {prior.reps}</span>}
+          </p>;
+        const note = onExerciseNote && <NoteField label="Exercise note" value={exercise.userNote ?? ''} onSave={(text) => onExerciseNote(exercise.slotId, text)} />;
         return (
-        <section key={exercise.slotId} data-date={exercise.slotId} {...bindExerciseDrag(exercise.slotId)} style={{ transform: exerciseDrag?.key === exercise.slotId ? `translate(${exerciseDrag.dx}px, ${exerciseDrag.dy}px)` : undefined, zIndex: exerciseDrag?.key === exercise.slotId ? 45 : undefined, pointerEvents: exerciseDrag?.key === exercise.slotId ? 'none' : undefined } as React.CSSProperties} className={`exercise-card ${isActive ? 'exercise-card-active' : ''} ${exercise.manualLoadDecisionPending ? 'exercise-card-alert' : ''} ${exerciseDrag?.overDate === exercise.slotId ? 'ring-2 ring-accent' : ''}`}>
-          <div className="exercise-head">
+        <section key={inputKey} tabIndex={-1} data-date={exercise.slotId} {...(focus ? {} : bindExerciseDrag(exercise.slotId))} style={{ transform: exerciseDrag?.key === exercise.slotId ? `translate(${exerciseDrag.dx}px, ${exerciseDrag.dy}px)` : undefined, zIndex: exerciseDrag?.key === exercise.slotId ? 45 : undefined, pointerEvents: exerciseDrag?.key === exercise.slotId ? 'none' : undefined } as React.CSSProperties} className={`exercise-card ${isActive ? 'exercise-card-active' : ''} ${exercise.manualLoadDecisionPending ? 'exercise-card-alert' : ''} ${exerciseDrag?.overDate === exercise.slotId ? 'ring-2 ring-accent' : ''}`}>
+          {focused && step ? (
+            <div className="focus-head">
+              <div className="min-w-0">
+                <p className="eyebrow">{custom ? 'Custom' : exercise.isExtra ? 'Optional' : exercise.tier} · Exercise {exerciseIndex + 1} of {activeSession.exercises.length}</p>
+                <h1 aria-label={exercise.exerciseName}>{title}</h1>
+              </div>
+              <div ref={restMountRef} />
+            </div>
+          ) : <div className="exercise-head">
             <div className="mb-1 flex items-center justify-between gap-2">
               <p className="text-xs font-bold uppercase tracking-wider text-muted">{activeSession.workoutKind === 'custom' ? `Exercise ${exerciseIndex + 1} of ${programCount}` : exercise.isExtra ? 'Added by you' : `Exercise ${programExercises(activeSession).indexOf(exercise) + 1} of ${programCount}`}</p>
               <div className="flex items-center gap-1">
@@ -331,45 +436,37 @@ export function TodayTab({
                 <button type="button" disabled={exerciseIndex === activeSession.exercises.length - 1} onClick={() => onReorderExercise(activeSession.exercises[exerciseIndex + 1].slotId, exercise.slotId)} className="flex h-9 w-9 items-center justify-center rounded-lg bg-paper disabled:opacity-30" aria-label={`Move ${exercise.exerciseName} down`}><ArrowDown className="h-4 w-4" /></button>
               </div>
             </div>
-            {finished && <button onClick={() => setReopened((value) => ({ ...value, [exercise.slotId]: false }))} className="mb-2 min-h-11 px-3 rounded-xl bg-sunk text-xs font-bold text-ink-2">Hide completed exercise</button>}
+            {finished && !focus && <button onClick={() => setReopened((value) => ({ ...value, [exercise.slotId]: false }))} className="mb-2 min-h-11 px-3 rounded-xl bg-sunk text-xs font-bold text-ink-2">Hide completed exercise</button>}
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-black px-2 py-0.5 rounded bg-sunk text-accent-ink">{activeSession.workoutKind === 'custom' ? 'Custom' : exercise.isExtra ? 'Extra' : exercise.tier}</span>
-              <h2 className="font-black text-ink">{exercise.exerciseName}</h2>
+              <h2 className="font-black text-ink" aria-label={exercise.exerciseName}>{title}</h2>
               {exercise.status !== 'work' && <span className="text-xs uppercase text-muted">{exercise.status}</span>}
             </div>
-            {!exercise.isExtra && <ExerciseSwap
-              slot={exercise}
-              week={activeSession.week}
-              day={activeSession.day}
-              settings={activeSession.settingsSnapshot}
-              history={history}
-              onSetVariationTm={onSetVariationTm}
-              onClearLoads={onClearLoads && clearLoads}
-              siblings={activeSession.exercises.filter((other) => other.slotId !== exercise.slotId && (other.status === 'work' || other.status === 'test'))}
-              locked={activeSession.isEditingCompleted || exercise.sets.some((set) => set.completed)}
-              lockedReason={activeSession.isEditingCompleted ? 'Swaps are disabled while editing history.' : 'Completed sets stay attached to this exercise, so it cannot be replaced now. Undo them to swap it.'}
-              onSwap={onSwapExercise}
-            />}
-            {exercise.isExtra && accessory && <p className="mt-2 text-sm text-ink-2">
-              <strong>{NOTATION_LABEL[exercise.loadNotation ?? 'unspecified']}</strong>
-              {exercise.exerciseId === 'bulgarian-split-squat' && ' · Reps per leg. Log both legs once.'}
-              {isSetupSpecific(exercise.loadNotation) && ' · Match the previous machine setup.'}
-              {prior && <span className="block">Last set · {prior.load} {activeSession.settingsSnapshot.unit} × {prior.reps}</span>}
-            </p>}
+            {swap}
+            {pairing}
+            {exercise.isExtra && setup}
             {exercise.notes && <p className="text-xs text-muted mt-1">{exercise.notes}</p>}
-          </div>
-
-          <ExerciseHowTo exerciseId={exercise.exerciseId} exerciseName={exercise.exerciseName} />
+          </div>}
+          {!focused && <ExerciseHowTo exerciseId={exercise.exerciseId} exerciseName={exercise.exerciseName} />}
+          {focused && setup}
+          {(selected.setup || selected.note || machine || (canUseBar && bar)) && (
+            <button type="button" className="saved-setup" onClick={() => setHistoryTarget(exercise)}>
+              <strong>{gym?.name ?? 'My setup'}{machine && ' · ' + machine.name}{canUseBar && bar && ' · ' + bar.name + ' ' + bar.weight + ' ' + unit}</strong>
+              {(selected.setup || selected.note) && <span>{selected.setup || selected.note}</span>}
+            </button>
+          )}
 
           {exercise.manualLoadDecisionPending && exercise.achievedRMReps != null && (
-            <BackoffDecision unit={activeSession.settingsSnapshot.unit} increment={activeSession.settingsSnapshot.equipmentIncrement} warning={exercise.rmMismatchWarning} onSave={(load) => onBackoffDecision(exercise.slotId, load)} />
+            <div tabIndex={-1} data-current={isActive && step?.decision}>
+              <BackoffDecision session={activeSession} saving={saving} pendingKey={pendingDecisionKey(activeSession, exercise)} unit={activeSession.settingsSnapshot.unit} increment={activeSession.settingsSnapshot.equipmentIncrement} warning={exercise.rmMismatchWarning} onSave={(load) => onBackoffDecision(exercise.slotId, load)} />
+            </div>
           )}
 
           {exercise.tier === 'T1' && exercise.sets.length > 0 && exercise.sets[0].type !== 'straight' && !activeSession.isEditingCompleted && (
-            <WarmupList
+            <WarmupList compact={focused}
               exercise={exercise}
               draftLoad={topDraft[inputKey]}
-              barbell={activeSession.settingsSnapshot.barbellWeight}
+              barbell={barWeight}
               increment={activeSession.settingsSnapshot.equipmentIncrement}
               onToggle={(stepId) => onToggleWarmup(exercise.slotId, stepId)}
             />
@@ -377,39 +474,60 @@ export function TodayTab({
 
           {exercise.sets.length === 0 ? (
             <div className="rounded-2xl bg-paper/60 border border-line p-3 text-xs text-muted">No logged sets for this {exercise.status} slot.</div>
-          ) : exercise.sets.map((set, index) => (
-            <SetRow
-              key={`${inputKey}:${set.setId}`}
-              resetNumber={loadResets[exercise.slotId]}
-              decision={set.type === 'backoff' ? exercise.manualBackoffLoad : undefined}
+          ) : exercise.sets.map((set, index) => {
+            if (focused && (step?.decision || step?.set !== set)) return null;
+            const editKey = pendingSetKey(activeSession, exercise, set);
+            return <SetRow
+              key={JSON.stringify([set.setId, editKey, loadResets[exercise.slotId]])}
+              pendingKey={editKey} session={activeSession} focus={focused} saving={saving}
+              blockRepeat={focused && navigation.advancing}
+              setCount={exercise.sets.length}
               extra={exercise.isExtra === true}
               onRemove={exercise.isExtra && extras && !set.completed && exercise.sets.length > 1 ? () => extras.onRemoveSet(exercise.slotId, set.setId) : undefined}
               large={profile.largeGymMode === true}
-              onPlates={accessory && exercise.loadNotation !== 'barbell_total' ? undefined : setPlateTarget}
+              onPlates={canUseBar ? targetWeight => setPlateTarget({
+                targetWeight, gym, barbellWeight: barWeight, barName: bar?.name, previousWeight: lastSetWeight(exercise, unit),
+              }) : undefined}
               set={set}
               setNumber={index + 1}
               unit={set.unit}
-              increment={activeSession.settingsSnapshot.equipmentIncrement}
+              increment={increment} weights={machine?.weights}
               onLoadChange={index === 0 && exercise.tier === 'T1' ? (value) => setTopDraft((drafts) => (drafts[inputKey] === value ? drafts : { ...drafts, [inputKey]: value })) : undefined}
-              isCurrent={set.setId === currentSetId}
+              isCurrent={isActive && !step?.decision && set.setId === currentSetId}
               context={set.completed || (set.type !== 'rm_target' && set.type !== 'test') ? undefined : contextLine(historyKey(exercise), set.prescribedReps, history, set.unit, activeSession.sessionId)}
               disabled={Boolean(exercise.manualLoadDecisionPending && set.type === 'backoff')}
-              onLog={(reps, load, rir, declined) => onLogSet(exercise.slotId, set.setId, reps, load, rir, declined)}
-              onUndo={() => onUndoSet(exercise.slotId, set.setId)}
-            />
-          ))}
-          {onExerciseNote && <NoteField label="Exercise note" value={exercise.userNote ?? ''} onSave={(text) => onExerciseNote(exercise.slotId, text)} />}
+              onLog={(reps, load, rir, declined) => navigation.afterCommit(exercise.slotId, set.setId,
+                () => onLogSet(exercise.slotId, set.setId, reps, load, rir, declined), true)}
+              onUndo={() => undo(exercise, set)}
+            />;
+          })}
+          {focused && !step?.decision && <FocusPreview step={following} session={activeSession} />}
+          {focused ? <details className="focus-tools">
+            <summary>Exercise tools &amp; notes</summary>
+            {swap}
+            {pairing}
+            {exercise.notes && <p className="text-xs text-muted">{exercise.notes}</p>}
+            <ExerciseHowTo exerciseId={exercise.exerciseId} exerciseName={exercise.exerciseName} />
+            {note}
+            {customize}
+          </details> : note}
           {exercise.isExtra && extras && (
             <div className="flex gap-2">
               <button type="button" onClick={() => extras.onAddSet(exercise.slotId)} className="btn-secondary flex-1">Add set</button>
               {!exercise.sets.some((set) => set.completed) && <button type="button" onClick={() => extras.onRemove(exercise.slotId)} className="btn-danger" aria-label={`Remove ${exercise.exerciseName}`}>Remove</button>}
             </div>
           )}
-          {!exercise.isExtra && <SourceDetails refs={exercise.sourceRefs} />}
+          {!focused && !exercise.isExtra && <SourceDetails refs={exercise.sourceRefs} />}
         </section>
         );
       })}
 
+      {focus ? <div className="focus-actions">
+        {last && !review && <button type="button" disabled={saving} onClick={() => undo(last.exercise, last.set)}
+          title={last.exercise.exerciseName}><RotateCcw size={15} aria-hidden />Undo last set</button>}
+        {extras && <button type="button" onClick={() => setAddOpen(true)}><Plus size={15} aria-hidden />Add exercise</button>}
+        {step && !requiredDone && <button type="button" disabled={saving} onClick={onCompleteWorkout}>Finish</button>}
+      </div> : <>
       {extras && (
         <button type="button" onClick={() => setAddOpen(true)} className="btn-secondary w-full">Add exercise</button>
       )}
@@ -421,10 +539,11 @@ export function TodayTab({
         <button onClick={() => setShowHelp(true)} className="min-h-12 bg-surface border border-line rounded-2xl text-xs font-bold">Notation</button>
         <button onClick={onCompleteWorkout} className="btn-primary px-1">{activeSession.isEditingCompleted ? 'Save edits' : 'Finish'}</button>
       </section>
+      </>}
       </div>
       {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
       {addOpen && extras && <AddExerciseSheet history={history} existingIds={activeSession.exercises.flatMap(item => [item.exerciseId, item.exerciseName])} onAdd={extras.onAdd} onClose={() => setAddOpen(false)} />}
-      <PlateCalculatorModal isOpen={plateTarget !== null} onClose={() => setPlateTarget(null)} targetWeight={plateTarget ?? 0} barbellWeight={activeSession.settingsSnapshot.barbellWeight} unit={activeSession.settingsSnapshot.unit} />
+      {plateTarget && <PlateCalculatorModal {...plateTarget} onClose={() => setPlateTarget(undefined)} unit={activeSession.settingsSnapshot.unit} />}
     </div>
   );
 }
@@ -607,30 +726,52 @@ function WeekCard({ profile, streak, battery }: { profile: UserProfile; streak: 
   );
 }
 
-function SessionProgress({ session, profile, onToggleTimer }: { session: WorkoutSession; profile: UserProfile; onToggleTimer: () => void }) {
+function SessionProgress({ session, profile, history, onToggleTimer, focus, saving, onNavigate, onViewChange }: {
+  session: WorkoutSession;
+  profile: UserProfile;
+  history: WorkoutSession[];
+  onToggleTimer: () => void;
+  focus: boolean;
+  saving: boolean;
+  onNavigate: () => void;
+  onViewChange: TodayTabProps['onViewChange'];
+}) {
   // The bar is about the program's own sets; extras the lifter adds don't move it.
   const sets = requiredExercises(session).flatMap((exercise) => exercise.sets);
   const done = sets.filter((set) => set.completed).length;
   const pct = sets.length ? Math.round((done / sets.length) * 100) : 0;
-  const volume = computeTotalVolume(session);
-  const muscles = liveMusclesForWorkout(session);
+  const volume = React.useMemo(() => computeTotalVolume(session), [session]);
+  const muscles = React.useMemo(() => focus ? null : liveMusclesForWorkout(session), [session, focus]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (session.timer?.runningSince === null) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [session.timer?.runningSince]);
-  if (!sets.length) return null;
   const running = session.timer?.runningSince !== null;
   return (
     <>
     <div className="card session-stats">
-      <div className="session-totals" aria-label="Live workout statistics">
+      <div className="session-toolbar">
+        {focus && <button className="focus-elapsed" type="button" onClick={onToggleTimer} aria-label={running ? 'Pause workout timer' : 'Resume workout timer'}>
+          {running ? <Pause size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+          {formatWorkoutElapsed(workoutElapsedMs(session, now))}
+        </button>}
+        <WorkoutEstimate session={session} history={history} now={now} />
+        {!session.isEditingCompleted && <button type="button" className="change-view" disabled={saving} onClick={() => onViewChange(focus ? 'full' : 'focus')}>
+          {focus ? <><Maximize size={15} aria-hidden />Full view</> : <><Minimize size={15} aria-hidden />Focus mode</>}
+        </button>}
+      </div>
+      {!focus && <div className="session-totals" aria-label="Live workout statistics">
         <div className="min-w-0"><span className="block text-xs font-medium text-muted">Volume</span><strong className="font-mono text-lg">{volume.toLocaleString()}</strong><span className="ml-1 text-xs text-muted">{session.settingsSnapshot.unit}</span></div>
         <div className="min-w-0"><span className="block text-xs font-medium text-muted">Elapsed</span><strong className="font-mono text-lg">{formatWorkoutElapsed(workoutElapsedMs(session, now))}</strong></div>
         <button type="button" onClick={onToggleTimer} className="rounded-xl bg-sunk p-2 text-center text-ink" aria-label={running ? 'Pause workout timer' : 'Resume workout timer'}><span className="block text-xs font-medium text-muted">Timer</span><span className="mt-0.5 inline-flex items-center gap-1 text-sm font-black">{running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'Pause' : 'Resume'}</span></button>
-      </div>
-      <div className="mt-3" role="progressbar" aria-valuemin={0} aria-valuemax={sets.length} aria-valuenow={done} aria-label="Sets completed">
+      </div>}
+      <div className="session-progress">
+      <button type="button" aria-label="Open exercise navigator" aria-haspopup="dialog" onClick={onNavigate}>
+        <ProgressRing value={done} max={sets.length} size={19} stroke={3} label={done + ' logged sets'} /> Exercises
+      </button>
+      <div role="progressbar" aria-valuemin={0} aria-valuemax={sets.length} aria-valuenow={done} aria-label="Sets completed">
       <div className="flex justify-between text-xs font-semibold text-muted mb-1">
         <span>{done === sets.length ? 'All sets done — nice work!' : `${done} of ${sets.length} sets`}</span>
         <span className="font-mono">{pct}%</span>
@@ -639,19 +780,25 @@ function SessionProgress({ session, profile, onToggleTimer }: { session: Workout
         <div className={`h-full rounded-full transition-all duration-500 ${done === sets.length ? 'bg-ok' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
       </div>
       </div>
+      </div>
     </div>
-    <AnatomyMap gender={profile.gender ?? 'male'} muscles={muscles} compact />
+    {muscles && <AnatomyMap gender={profile.gender ?? 'male'} muscles={muscles} compact />}
     </>
   );
 }
 
-function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
+function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, setCount, setNumber, unit, increment, weights, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
   set: LoggedSet;
-  resetNumber?: number;
-  decision?: number;
+  session: WorkoutSession;
+  pendingKey: string;
+  focus: boolean;
+  saving: boolean;
+  blockRepeat: boolean;
+  setCount: number;
   setNumber: number;
   unit: 'lb' | 'kg';
   increment: number;
+  weights?: number[];
   disabled: boolean;
   isCurrent: boolean;
   context?: string;
@@ -668,35 +815,21 @@ function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabl
   onUndo: () => void;
 }) {
   // Undefined follows automatic suggestions. Both zero and an explicitly cleared input are edits.
-  const [manualLoad, setLoad] = useState<number | ''>();
+  const { edit, atRisk, update } = usePendingInput(pendingKey, session);
+  const manualLoad = edit.load;
   const load = manualLoad ?? set.load ?? '';
-  const [reps, setReps] = useState<number | ''>(set.actualReps ?? (set.type === 'mrs' || set.customMode === 'failure' ? '' : set.prescribedReps));
-  const [rir, setRir] = useState(set.rir ?? 2);
-  // When logging a set makes this one the next, bring it into view so the lifter never has to hunt for it.
-  const rootRef = useRef<HTMLDivElement>(null);
-  const wasCurrent = useRef(isCurrent);
-  useEffect(() => {
-    if (isCurrent && !wasCurrent.current) {
-      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      rootRef.current?.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
-    }
-    wasCurrent.current = isCurrent;
-  }, [isCurrent]);
+  const reps = edit.reps ?? set.actualReps ?? (set.type === 'mrs' || set.customMode === 'failure' ? '' : set.prescribedReps);
+  const rir = edit.rir ?? set.rir ?? 2;
+  const setLoad = (value?: number | '') => update({ ...edit, load: value });
+  const setReps = (value: number | '') => update({ ...edit, reps: value });
+  const setRir = (value: number) => update({ ...edit, rir: value });
   useEffect(() => { onLoadChange?.(load); }, [load]);
-  // Editing a supplemental exercise's target is an explicit equipment/load selection.
-  const extraTarget = extra ? set.load : undefined;
-  useEffect(() => { setLoad(undefined); }, [set.completed, resetNumber, extraTarget]);
-  useEffect(() => { if (decision !== undefined) setLoad(undefined); }, [decision]);
-  useEffect(() => {
-    setReps(set.actualReps ?? (set.type === 'mrs' || set.customMode === 'failure' ? '' : set.prescribedReps));
-    setRir(set.rir ?? 2);
-  }, [set.actualReps, set.rir, set.completed, set.type, set.prescribedReps, set.customMode]);
 
   if (set.completed) {
     return (
       <div className="animate-pop bg-ok/10 border border-ok/40 rounded-2xl p-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs"><Check className="w-4 h-4 text-ok" /><strong>Set {setNumber}</strong><span className="font-mono text-ink-2">{set.actualReps} reps @ {set.load} {set.unit}</span>{set.amrapDeclined && <span className="text-muted">AMRAP declined</span>}</div>
-        <button onClick={onUndo} className="min-h-11 min-w-11 flex items-center justify-center rounded-xl text-muted" aria-label={`Undo set ${setNumber}`}><RotateCcw className="w-4 h-4" /></button>
+        <button disabled={saving} onClick={onUndo} className="min-h-11 min-w-11 flex items-center justify-center rounded-xl text-muted" aria-label={`Undo set ${setNumber}`}><RotateCcw className="w-4 h-4" /></button>
       </div>
     );
   }
@@ -704,16 +837,16 @@ function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabl
   const problem = setInputProblem(load, reps);
   const canLog = !disabled && load !== '' && reps !== '' && problem === null;
   return (
-    <div ref={rootRef} tabIndex={-1} data-current={isCurrent} className={`log-set rounded-2xl p-3 border ${isCurrent ? 'bg-paper border-accent/70 ring-1 ring-accent/30' : 'bg-paper/40 border-line/70'} ${disabled ? 'opacity-50' : ''}`}>
-      {isCurrent && <p className="mb-1 text-xs font-black uppercase tracking-wider text-accent-ink">Up next</p>}
+    <fieldset disabled={saving} tabIndex={-1} data-current={isCurrent} className={`log-set rounded-2xl p-3 border ${isCurrent ? 'bg-paper border-accent/70 ring-1 ring-accent/30' : 'bg-paper/40 border-line/70'} ${disabled ? 'opacity-50' : ''}`}>
+      {isCurrent && !focus && <p className="mb-1 text-xs font-black uppercase tracking-wider text-accent-ink">Up next</p>}
       {context && <p className="mb-2 text-xs text-muted">{context}</p>}
       <div className="flex justify-between gap-2 items-center mb-2">
-        <div className="text-xs"><strong>Set {setNumber}</strong> <span className="text-muted">{set.customMode === 'failure' ? 'to failure' : set.customMode === 'drop' ? `drop stage ${(set.dropStage ?? 0) + 1} · target ${set.prescribedReps}` : extra ? 'your set' : set.type === 'mrs' ? 'MRS · reps may decline' : `target ${set.prescribedReps}${set.isAmrap ? '+' : ''}`}</span></div>
+        <div className="text-xs"><strong>Set {setNumber}{focus && ` of ${setCount} ·`}</strong> <span className="text-muted">{set.customMode === 'failure' ? 'to failure' : set.customMode === 'drop' ? `drop stage ${(set.dropStage ?? 0) + 1} · target ${set.prescribedReps}` : extra ? 'your set' : set.type === 'mrs' ? 'MRS · reps may decline' : `target ${set.prescribedReps}${set.isAmrap ? '+' : ''}`}</span></div>
         {onRemove && <button type="button" onClick={onRemove} className="min-h-9 rounded-lg px-2 text-xs font-bold text-muted underline underline-offset-2" aria-label={`Remove set ${setNumber}`}>Remove set</button>}
         {set.isAmrap && <span className="text-xs px-2 py-0.5 rounded bg-bad/10 text-bad">optional rep-out</span>}
       </div>
       <div className="set-inputs">
-        <Stepper large={large} label={`Load (${unit})`} value={load} step={increment} onChange={setLoad} />
+        <Stepper large={large} label={`Load (${unit})`} value={load} step={increment} weights={weights} onChange={setLoad} />
         <Stepper large={large} label="Achieved reps" value={reps} step={1} onChange={setReps} />
         <label className="text-xs uppercase font-bold text-muted">RIR<select disabled={set.customMode === 'failure'} value={set.customMode === 'failure' ? 0 : rir} onChange={(event) => setRir(Number(event.target.value))} className="block mt-1 min-h-10 bg-surface border border-line rounded-xl px-2 text-xs text-accent-ink disabled:opacity-60"><option value={0}>0</option><option value={1}>1</option><option value={2}>2</option><option value={3}>3+</option></select></label>
       </div>
@@ -721,45 +854,63 @@ function SetRow({ set, resetNumber, decision, setNumber, unit, increment, disabl
         <button type="button" onClick={() => onPlates(Number(load))} className="mt-2 min-h-9 rounded-xl bg-sunk px-3 text-xs font-bold text-accent-ink">Plates for {Number(load)} {unit}</button>
       )}
       {problem && <p role="alert" className="mt-2 text-xs font-bold text-bad">{problem}</p>}
-      {manualLoad !== undefined && manualLoad !== (set.load ?? '') && (
-        <div className="mt-2 text-xs text-muted">Log the set to save your edit.{' '}
-          {set.load !== null && <button type="button" onClick={() => setLoad(undefined)} className="min-h-9 font-bold text-accent-ink">Use {set.load} {unit} instead</button>}
+      {atRisk && <p className="mt-2 text-xs text-bad" role="alert">This edit could not be stored on this device. Log it before leaving.</p>}
+      {Object.values(edit).some(value => value !== undefined) && (
+        <div className="pending-set-edit">
+          <span>Log the set to save your edit.</span>
+          <button type="button" onClick={() => update({})}>Reset edit</button>
+          {manualLoad !== undefined && manualLoad !== set.load && set.load !== null && <button type="button" onClick={() => setLoad(undefined)} className="min-h-9 font-bold text-accent-ink">Use {set.load} {unit} instead</button>}
         </div>
       )}
       {set.suggested && load !== '' && Number(load) === set.load && (
         <p className="mt-2 text-xs font-semibold text-accent-ink">{set.suggested === 'tm' ? 'Suggested from your training max. Adjust to what you can do today.' : 'Suggested from last time. Adjust to what you can do today.'}</p>
       )}
       <div className="flex gap-2 mt-3">
-        <button disabled={!canLog} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</button>
-        {set.isAmrap && <button disabled={disabled || load === '' || (problem !== null && Number(load) < 0)} onClick={() => onLog(set.prescribedReps, Number(load), rir, true)} className="px-3 min-h-11 bg-sunk rounded-xl text-xs font-bold">Log prescribed reps, no AMRAP</button>}
+        <button disabled={!canLog || saving || blockRepeat} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</button>
+        {set.isAmrap && <button disabled={saving || blockRepeat || disabled || load === '' || (problem !== null && Number(load) < 0)} onClick={() => onLog(set.prescribedReps, Number(load), rir, true)} className="px-3 min-h-11 bg-sunk rounded-xl text-xs font-bold">Log prescribed reps, no AMRAP</button>}
       </div>
-    </div>
+    </fieldset>
   );
 }
 
-function Stepper({ label, value, step, onChange, large = false }: { label: string; value: number | ''; step: number; onChange: (value: number | '') => void; large?: boolean }) {
+function Stepper({ label, value, step, weights, onChange, large = false }: { label: string; weights?: number[]; value: number | ''; step: number; onChange: (value: number | '') => void; large?: boolean }) {
   return (
     <label className="text-xs uppercase font-bold text-muted min-w-0">{label}
  <div className={`flex mt-1 ${large ? 'min-h-16' : 'min-h-11'} bg-surface border border-line rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-accent`}>
-        <button type="button" data-haptic="step" onClick={() => onChange(Math.max(0, Number(value || 0) - step))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Decrease ${label}`}><Minus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></button>
-        <input type="number" step={step} value={value} onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))} className={`w-full min-w-0 bg-transparent text-center font-mono text-ink outline-none ${large ? 'text-2xl font-black' : 'text-sm'}`} />
-        <button type="button" data-haptic="step" onClick={() => onChange(Number(value || 0) + step)} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Increase ${label}`}><Plus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></button>
+        <button type="button" data-haptic="step" onClick={() => onChange(stepWeight(value, -1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Decrease ${label}`}><Minus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></button>
+        <input type="number" step={weights?.length ? "any" : step} value={value} onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))} className={`w-full min-w-0 bg-transparent text-center font-mono text-ink outline-none ${large ? 'text-2xl font-black' : 'text-sm'}`} />
+        <button type="button" data-haptic="step" onClick={() => onChange(stepWeight(value, 1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Increase ${label}`}><Plus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></button>
       </div>
     </label>
   );
 }
 
-function BackoffDecision({ unit, increment, warning, onSave }: { unit: string; increment: number; warning?: string; onSave: (load: number) => void }) {
-  const [load, setLoad] = useState<number | ''>('');
+function BackoffDecision({ unit, increment, warning, onSave, session, saving, pendingKey }: {
+  unit: string;
+  increment: number;
+  warning?: string;
+  onSave: (load: number) => void;
+  session: WorkoutSession;
+  saving: boolean;
+  pendingKey: string;
+}) {
+  const { edit, atRisk, update } = usePendingInput(pendingKey, session);
+  const load = edit.load ?? '';
   return (
-    <div role="alert" className="bg-bad/10 border border-bad/40 rounded-2xl p-3">
-      <p className="text-xs text-bad"><AlertTriangle className="inline w-4 h-4 mr-1" />{warning}</p>
-      <div className="flex gap-2 mt-2"><input type="number" step={increment} value={load} onChange={(event) => setLoad(event.target.value === '' ? '' : Number(event.target.value))} placeholder={`Back-off load (${unit})`} className="flex-1 min-w-0 bg-paper border border-bad/40 rounded-xl px-3 py-2 text-sm" /><button disabled={load === '' || load <= 0} onClick={() => onSave(Number(load))} className="px-3 bg-bad disabled:opacity-40 text-on-accent rounded-xl text-xs font-bold">Use load</button></div>
-    </div>
+    <fieldset disabled={saving} className="bg-bad/10 border border-bad/40 rounded-2xl p-3">
+      <p role="alert" className="text-xs text-bad"><AlertTriangle className="inline w-4 h-4 mr-1" />{warning}</p>
+      <div className="flex gap-2 mt-2">
+        <input type="number" step={increment} value={load} onChange={event => update({ load: event.target.value === '' ? '' : Number(event.target.value) })}
+          placeholder={`Back-off load (${unit})`} aria-label={`Back-off load (${unit})`} className="flex-1 min-w-0 bg-paper border border-bad/40 rounded-xl px-3 py-2 text-sm" />
+        <button disabled={load === '' || load <= 0} onClick={() => onSave(Number(load))} className="px-3 bg-bad disabled:opacity-40 text-on-accent rounded-xl text-xs font-bold">Use load</button>
+      </div>
+      {atRisk && <p role="alert" className="text-xs text-bad">This load could not be stored. Confirm it before leaving.</p>}
+    </fieldset>
   );
 }
 
-function WarmupList({ exercise, draftLoad, barbell, increment, onToggle }: {
+function WarmupList({ exercise, draftLoad, barbell, increment, onToggle, compact }: {
+  compact?: boolean;
   exercise: LoggedExercise;
   draftLoad: number | '' | undefined;
   barbell: number;
@@ -774,7 +925,7 @@ function WarmupList({ exercise, draftLoad, barbell, increment, onToggle }: {
   const doneCount = steps.filter((step) => done.includes(step.id)).length;
   const allDone = doneCount === steps.length;
   return (
-    <details open={!allDone && !top.completed} className="rounded-xl border border-line bg-sunk/50 px-3">
+    <details open={!compact && !allDone && !top.completed} className="rounded-xl border border-line bg-sunk/50 px-3">
       <summary className="flex min-h-11 cursor-pointer items-center justify-between text-sm font-bold text-ink-2">
         <span>Warm-up</span>
         <span className="text-xs font-semibold text-muted">{doneCount} of {steps.length} done</span>

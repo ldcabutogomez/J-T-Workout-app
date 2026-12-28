@@ -1,3 +1,4 @@
+import { Trophy } from 'lucide-react';
 export interface ToastItem {
   id: number;
   text: string;
@@ -19,10 +20,13 @@ export function ToastStack({ toasts }: { toasts: ToastItem[] }) {
     >
       {toasts.map((t) => (
         <div
-          key={t.id}
+          key={t.id} data-celebration={t.tone}
           className={`animate-slide-up rounded-2xl border px-4 py-2 text-sm font-bold shadow-lg backdrop-blur ${TONE_CLASS[t.tone ?? 'default']}`}
         >
-          {t.text}
+          {t.tone === 'pr' ? <>
+            <span className="pr-medal"><Trophy aria-hidden size={24} /></span>
+            <span><small>Personal record</small>{t.text.replace(/^New PR! /, '')}</span>
+          </> : t.text}
         </div>
       ))}
     </div>

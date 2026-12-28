@@ -1,0 +1,141 @@
+/* Keep the progress indicator available to screen readers alongside the
+   full-width button. The entire progress strip is one touch target. */
+.session-view .session-stats { padding-block: 8px 6px; }
+.session-toolbar, .session-toolbar button, .session-progress button,
+.focus-head, .focus-rest, .focus-actions, .focus-actions button, .focus-optional {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.session-toolbar { margin-bottom: 5px; }
+.session-toolbar button, .focus-actions button, .focus-optional button {
+  min-height: 44px;
+  color: var(--color-accent-ink);
+  font-size: .81rem;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+.session-toolbar .change-view { margin-left: auto; }
+.workout-estimate { font-size: .78rem; color: var(--color-ink-2); font-weight: 530; line-height: 1.32; text-wrap: balance; }
+.workout-estimate time { white-space: nowrap; }
+.session-toolbar:empty { display: none; }
+.session-progress { position: relative; min-height: 48px; display: grid; align-items: center; }
+.session-progress button {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  color: var(--color-accent-ink);
+  align-items: flex-start;
+  padding-top: 8px;
+  font-size: .8rem;
+  font-weight: 660;
+  line-height: 1.1rem;
+  border-radius: 8px;
+}
+.session-progress button:hover { text-decoration: underline; }
+.session-stats .session-progress [role="progressbar"] { margin-top: 0; }
+.session-progress [role="progressbar"] > div:first-child {
+  padding-left: 6.5rem;
+  align-items: center;
+  text-align: right;
+  justify-content: flex-end;
+  gap: 10px;
+  min-height: 18px;
+  margin-bottom: 6px;
+}
+.session-progress .font-mono { color: var(--color-ink); font-size: 1rem; }
+.pending-set-edit { display: flex; align-items: center; gap: 0 8px; flex-wrap: wrap; font-size: .75rem; color: var(--color-ink-2); }
+.pending-set-edit button { min-height: 38px; font-weight: 650; color: var(--color-accent-ink); }
+.session-log [data-current="true"] { scroll-margin-block: 15rem 5rem; }
+.session-view[data-focus="true"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(100%, 570px);
+  margin: 0 auto;
+  gap: 12px;
+}
+.session-view[data-focus="true"] .session-monitor { display: contents; }
+.session-view[data-focus="true"] .session-stats { position: static; background-color: var(--glass); }
+.session-view[data-focus="true"] .session-toolbar { margin: 0; gap: 12px; }
+.session-view[data-focus="true"] .session-toolbar .focus-elapsed {
+  font-family: var(--font-display);
+  font-size: 1.34rem;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+.session-view[data-focus="true"] .exercise-card { padding: clamp(12px, 3.7vw, 22px); gap: 12px; }
+.session-view[data-focus="true"] .exercise-card-active {
+  border-color: color-mix(in srgb, var(--color-accent-ink) 46%, var(--rim));
+  box-shadow: 0 5px 38px color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+.focus-head { justify-content: space-between; }
+.focus-head .eyebrow { color: var(--color-accent-ink); }
+.focus-head h1, .workout-finished h1 { margin-top: 4px; overflow-wrap: anywhere; font-size: clamp(1.48rem, 5.8vw, 1.94rem); font-weight: 670; letter-spacing: -.04em; line-height: 1.12; }
+.focus-rest { border-radius: 15px; background: var(--color-sunk); padding: 8px 11px; color: var(--color-muted); font-size: .72rem; font-weight: 550; line-height: 1.1; }
+.focus-rest strong { display: block; margin-top: 2px; font-family: var(--font-display); font-size: 1.38rem; font-weight: 600; color: var(--color-ink); }
+.focus-rest[data-running="true"] strong { color: var(--color-accent-ink); }
+.focus-clock { display: grid; place-items: center; height: 34px; width: 34px; border-radius: 50%; color: var(--color-accent-ink); }
+.focus-clock svg { box-sizing: content-box; padding: 6px; background: var(--color-surface); border-radius: 50%; }
+.session-view[data-focus="true"] .log-set[data-current="true"] { border: 0; box-shadow: none; padding: 0; background: transparent; }
+.session-view[data-focus="true"] .log-set > .flex:first-of-type .text-xs { font-size: .9rem; }
+.session-view[data-focus="true"] .log-set > .flex:last-child { flex-wrap: wrap; }
+.session-view[data-focus="true"] .log-set > .flex:last-child button { min-height: 51px; font-size: 1rem; flex-basis: 100%; }
+.session-view[data-focus="true"] .log-set > .flex:last-child button + button { min-height: 44px; font-size: .8rem; }
+.session-view[data-focus="true"] .set-inputs label > div, .session-view[data-focus="true"] .set-inputs select { min-height: 50px; }
+.session-view[data-focus="true"] .set-inputs input { font-size: 1.55rem !important; }
+.focus-next {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+  border-block: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+}
+.focus-next strong { display: block; color: var(--color-ink); font-weight: 610; margin-bottom: 2px; font-size: .9rem; }
+.focus-next svg { color: var(--color-accent-ink); flex-shrink: 0; }
+.focus-tools > summary { cursor: pointer; min-height: 44px; line-height: 44px; font-size: .85rem; font-weight: 600; }
+.focus-tools > * + * { margin-top: 10px; }
+.focus-tools { margin: -7px 0 -9px; }
+.session-view[data-focus="true"] .session-log { gap: 10px; }
+.focus-actions, .focus-optional { flex-wrap: wrap; justify-content: space-evenly; background: var(--glass); border: 1px solid var(--rim); border-radius: 17px; padding: 1px 8px; font-size: .8rem; }
+.focus-actions button, .focus-optional button { gap: 4px; }
+.workout-finished { display: grid; justify-items: center; gap: 12px; padding: 25px; text-align: center; }
+.workout-finished p { font-size: .9rem; color: var(--color-ink-2); }
+@media (min-width: 760px) {
+  .session-view[data-focus="true"] { margin-top: 3vh; }
+}
+@media (max-width: 759px) {
+  .session-view[data-focus="false"] .session-toolbar { margin-top: -5px; margin-bottom: 1px; }
+  .session-view[data-focus="true"] .session-toolbar { gap: 8px; }
+  .session-view .session-stats { padding-block: 6px 3px; }
+  .session-view[data-focus="true"] .set-inputs button { min-width: 36px; }
+}
+@media (max-width: 415px) {
+  .session-view[data-focus="true"] .exercise-card { gap: 10px; }
+  .session-view[data-focus="true"] .set-inputs input { font-size: 1.28rem !important; }
+  .focus-actions button { font-size: .76rem; }
+  .session-toolbar .workout-estimate { font-size: .72rem; }
+}
+@media (max-width: 359px) {
+  .session-progress .font-mono { display: none; }
+  .focus-head .focus-clock { display: none; }
+  .focus-actions svg { display: none; }
+  .session-view[data-focus="true"] .session-toolbar .focus-elapsed { font-size: 1.1rem; }
+  .session-view[data-focus="true"] .session-toolbar button { gap: 3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-view *, .exercise-nav * { animation: none !important; transition: none !important; }
+}
+.session-log fieldset { min-width: 0; }
+.session-log fieldset:disabled { pointer-events: none; }
+.session-view[data-focus="true"] .session-stats { margin-top: 8px; }
+.session-view[data-focus="true"] .exercise-card { overflow-wrap: anywhere; }
+.session-view[data-focus="true"] .log-set > .flex:last-child .min-h-16 { min-height: 64px; }
+@media (min-width: 378px) and (max-width: 410px) {
+  .session-view[data-focus="true"] .set-inputs { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; }
+  .session-view[data-focus="true"] .set-inputs label:last-child { grid-column: auto; display: block; }
+  .session-view[data-focus="true"] .set-inputs label select { width: 52px; }
+}

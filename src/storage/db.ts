@@ -8,6 +8,7 @@ import { isColorTheme } from '../lib/theme';
 import { isValidSchedule } from '../engine/schedule';
 import { cycleOf, profileCycleId } from '../engine/cycles';
 import { allRequiredSetsLogged, nextProgramPosition } from '../engine/sessionEngine';
+import { validSupersets } from '../engine/supersets';
 import { BACKUP_APP, SCHEMA_VERSION, migrateBackup, sanitizeProfile } from './schema';
 
 const DEFAULT_DB_NAME = 'JackedAndTan2_LocalDB';
@@ -190,6 +191,7 @@ function validateSession(value: unknown, profileIds: Set<string>): value is Work
     && Array.isArray(value.exercises)
     && value.exercises.every(validateExercise)
     && uniqueIds(value.exercises as LoggedExercise[], (item) => item.slotId)
+    && validSupersets(value.supersets, value.supersetNext, value.exercises as LoggedExercise[])
     && extrasStayOutOfTheSnapshot(value);
 }
 
@@ -333,7 +335,7 @@ function matchesOriginal(draft: WorkoutSession, original: WorkoutSession): boole
     && sameStoredValue(draft.settingsSnapshot, original.settingsSnapshot);
 }
 
-function validateBackup(raw: unknown): { ok: true; data: BackupExportData } | { ok: false; message: string } {
+export function validateBackup(raw: unknown): { ok: true; data: BackupExportData } | { ok: false; message: string } {
   const migrated = migrateBackup(raw);
   if (!migrated.ok) return { ok: false, message: migrated.message };
   const value = migrated.value;

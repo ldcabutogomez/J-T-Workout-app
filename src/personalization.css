@@ -1,0 +1,54 @@
+:root[data-wallpaper="alpine"] #root::before, [data-scene="alpine"] { --scene: url(./assets/alpine.webp); }
+:root[data-wallpaper="evergreen"] #root::before, [data-scene="evergreen"] { --scene: url(./assets/evergreen.webp); }
+:root[data-wallpaper="pacific"] #root::before, [data-scene="pacific"] { --scene: url(./assets/pacific.webp); }
+:root[data-wallpaper="dusk"] #root::before, [data-scene="dusk"] { --scene: url(./assets/dusk.webp); }
+:root[data-wallpaper="minimal"] #root::before { background: var(--color-paper); }
+:root[data-wallpaper]:not([data-wallpaper="shore"]) #root::before { background-position: center; }
+[data-scene="shore"] { --scene: url(./assets/coast-phone.webp); }
+[data-scene="minimal"] { --scene: none; }
+.wallpaper-choices { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+.wallpaper-choices button { padding: 3px; font-size: .77rem; font-weight: 600; border-radius: 14px; }
+.wallpaper-choices button > span {
+  min-height: clamp(57px, 9vw, 98px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  margin-bottom: 5px;
+  background: var(--color-paper) var(--scene) center / cover;
+  border: 1px solid var(--color-line);
+  border-radius: 11px;
+}
+.wallpaper-choices [aria-pressed="true"] { color: var(--color-accent-ink); box-shadow: 0 0 0 2px var(--color-accent); }
+.wallpaper-choices svg { box-sizing: content-box; padding: 3px; margin: 4px; border-radius: 50%; color: var(--color-on-accent); background: var(--color-accent); }
+.dashboard-order summary { cursor: pointer; font-size: .95rem; font-weight: 600; padding: 13px 0; }
+.dashboard-order li, .superset-picker { display: flex; align-items: center; gap: 8px; font-size: .86rem; }
+.dashboard-order li { border-top: 1px solid var(--color-line); padding: 3px 0; }
+.dashboard-order li strong { flex: 1; font-weight: 550; }
+.dashboard-order li span { color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.dashboard-order li button { display: grid; place-items: center; border-radius: 11px; min-width: 44px; height: 44px; color: var(--color-accent-ink); background: var(--color-sunk); }
+.dashboard-order button:disabled { opacity: .32; }
+.superset-picker { color: var(--color-muted); font-weight: 600; font-size: .78rem; margin-top: 8px; }
+.superset-picker select { flex: 1; min-width: 0; border-radius: 12px; min-height: 42px; padding: 0 10px; color: var(--color-accent-ink); background: var(--color-sunk); }
+.today-dashboard[data-arranged="true"] > .card { order: 0; margin-top: 0; }
+@media (min-width: 760px) {
+  .today-dashboard[data-arranged="true"] > .card { grid-column: span 6; }
+  .today-dashboard[data-arranged="true"] { grid-template-columns: repeat(12,minmax(0,1fr)); }
+  .today-dashboard[data-arranged="true"] > .today-runs { display: flex; align-items: stretch; }
+}
+.session-progress > button { padding-top: 7px; }
+.session-log .exercise-card-active { box-shadow: 0 4px 30px color-mix(in srgb, var(--color-accent) 14%, transparent); }
+[data-celebration="pr"] {
+  display: flex; gap: 14px; align-items: center; max-width: 30rem;
+  padding: 14px 20px 14px 14px; color: var(--color-ink); border: 1px solid var(--color-accent);
+  background: linear-gradient(115deg, var(--soft), var(--color-surface) 74%);
+  box-shadow: 0 12px 48px #030b1738;
+}
+[data-celebration="pr"] small { display: block; color: var(--color-accent-ink); text-transform: uppercase; letter-spacing: .12em; font-size: .66rem; margin-bottom: 3px; }
+.pr-medal { display: grid; place-items: center; height: 46px; width: 46px; flex-shrink: 0; border-radius: 50%; color: var(--color-on-accent); background: var(--color-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .session-log .exercise-card { transition: box-shadow .38s, border-color .38s; }
+  .session-view[data-focus="true"] .focus-head, .session-view[data-focus="true"] .focus-next { animation: settle .32s ease-out; }
+  .pr-medal { animation: medal .68s cubic-bezier(.21,.9,.3,1.28); }
+  @keyframes settle { from { opacity: .25; transform: translateY(5px); } }
+  @keyframes medal { from { transform: scale(.45) rotate(-26deg); } 60% { transform: scale(1.12) rotate(7deg); } }
+}

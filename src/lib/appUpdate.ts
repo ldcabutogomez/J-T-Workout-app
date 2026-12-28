@@ -1,23 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { installedBuild, observeBuild, serverBuild } from './systemStatus';
 
 const AUTO_CHECK_MS = 15 * 60_000;
 const HOURLY_MS = 60 * 60_000;
-
-const BUILD = typeof __APP_BUILD__ === 'undefined' ? 'dev' : __APP_BUILD__;
-
-/** True when the server is serving a newer build than the one running. Never for dev builds, or when offline. */
-async function serverHasNewerBuild(fetchImpl: typeof fetch = fetch): Promise<boolean> {
-  if (BUILD === 'dev') return false;
-  try {
-    // A unique URL and no-store: older installed copies cache same-origin files, and this must always hit the network.
-    const response = await fetchImpl(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!response.ok) return false;
-    const { build } = (await response.json()) as { build?: unknown };
-    return typeof build === 'string' && build !== BUILD;
-  } catch {
-    return false;
-  }
-}
 
 export type UpdateCheck = 'ready' | 'current' | 'unavailable' | 'failed';
 
@@ -28,7 +13,12 @@ export type UpdateCheck = 'ready' | 'current' | 'unavailable' | 'failed';
  */
 export function useAppUpdate() {
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
-  const [stale, setStale] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState<number | null>(null);
+  const [latest, setLatest] = useState<string | null>(null);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const [result, setResult] = useState<UpdateCheck | null>(null);
+  const pending = useRef<Promise<UpdateCheck> | null>(null);
+  useEffect(() => { setLastUpdate(observeBuild(installedBuild)); }, []);
   const [checking, setChecking] = useState(false);
   const lastCheck = useRef(0);
 
@@ -47,37 +37,56 @@ export function useAppUpdate() {
     void navigator.serviceWorker.ready.then(watch).catch(() => undefined);
   }, [watch]);
 
-  const check = useCallback(async (): Promise<UpdateCheck> => {
-    // Offline there is nothing to find out, and the failed requests would only add noise.
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'failed';
-    lastCheck.current = Date.now();
-    // The version file is the primary signal: it works even when the service worker is slow to notice a new build.
-    const newer = await serverHasNewerBuild();
-    if (newer) setStale(true);
-    if (!('serviceWorker' in navigator)) return newer ? 'ready' : 'unavailable';
-    const registration = await navigator.serviceWorker.getRegistration();
-    if (!registration) return newer ? 'ready' : 'unavailable';
+  const check = useCallback((): Promise<UpdateCheck> => {
+    if (pending.current) return pending.current;
+    const run = async (): Promise<UpdateCheck> => {
+      lastCheck.current = Date.now();
+      if (installedBuild === 'dev') return 'unavailable';
+      if (navigator.onLine === false) return 'failed';
+      const remote = await serverBuild();
+      if (remote) {
+        setLatest(remote);
+        setCheckedAt(Date.now());
+      }
+      const different = !!remote && remote !== installedBuild;
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        if (!registration) return different ? 'ready' : remote ? 'current' : 'failed';
+        await registration.update();
+        const installing = registration.installing;
+        if (installing && installing.state !== 'installed') {
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              installing.removeEventListener('statechange', done);
+              resolve();
+            };
+            const done = () => {
+              if (installing.state === 'installed' || installing.state === 'redundant') finish();
+            };
+            const timer = setTimeout(finish, 15_000);
+            installing.addEventListener('statechange', done);
+            done();
+          });
+        }
+        if (registration.waiting && navigator.serviceWorker.controller) {
+          setWaiting(registration.waiting);
+          return 'ready';
+        }
+        return different ? 'ready' : remote ? 'current' : 'failed';
+      } catch {
+        return different ? 'ready' : 'failed';
+      }
+    };
     setChecking(true);
-    try {
-      await registration.update();
-      const installing = registration.installing;
-      if (installing && installing.state !== 'installed') {
-        await new Promise<void>((resolve) => {
-          const done = () => { if (installing.state === 'installed' || installing.state === 'redundant') resolve(); };
-          installing.addEventListener('statechange', done);
-          done();
-        });
-      }
-      if (registration.waiting && navigator.serviceWorker.controller) {
-        setWaiting(registration.waiting);
-        return 'ready';
-      }
-      return newer ? 'ready' : 'current';
-    } catch {
-      return newer ? 'ready' : 'failed';
-    } finally {
+    pending.current = run().then(outcome => {
+      setResult(outcome);
+      return outcome;
+    }).finally(() => {
+      pending.current = null;
       setChecking(false);
-    }
+    });
+    return pending.current;
   }, []);
 
   useEffect(() => {
@@ -92,16 +101,20 @@ export function useAppUpdate() {
 
   /** Activates the downloaded version and reloads into it. */
   const apply = useCallback(() => {
-    if (waiting) {
+    if (waiting?.state === 'installed') {
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
       waiting.postMessage({ type: 'SKIP_WAITING' });
       return;
     }
     // A newer build exists but its service worker has not finished downloading: reload, and the page itself
     // is fetched from the network first, so the new version loads either way.
-    void navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => undefined)
+    if (!navigator.serviceWorker) { window.location.reload(); return; }
+    void navigator.serviceWorker.getRegistration().then((registration) => registration?.update()).catch(() => undefined)
       .finally(() => window.location.reload());
   }, [waiting]);
 
-  return { updateReady: waiting !== null || stale, checking, check, apply };
+  return {
+    updateReady: waiting !== null || (latest !== null && latest !== installedBuild),
+    checking, check, apply, latest, checkedAt, lastUpdate, result,
+  };
 }

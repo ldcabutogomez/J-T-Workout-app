@@ -1,0 +1,84 @@
+.training-review {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(15px, 3vw, 21px);
+  overflow-wrap: anywhere;
+}
+.training-review h2 { font-size: 1.18rem; line-height: 1.25; font-weight: 670; margin: 0; }
+.training-review h3 { font-size: .96rem; font-weight: 650; line-height: 1.25; }
+.training-review > .eyebrow { margin-bottom: -7px; }
+.training-review p:not(.eyebrow) { font-size: .79rem; line-height: 1.5; color: var(--color-muted); }
+.training-review button:not(.btn-primary, .btn-secondary), .training-review summary, .strength-comparison summary {
+  min-height: 44px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--color-accent-ink);
+  font-size: .81rem;
+  font-weight: 630;
+}
+.training-review button { text-wrap: balance; }
+.training-review summary, .strength-comparison summary { align-content: center; }
+.strength-comparison, .partner-section { border-top: 1px solid var(--color-line); padding-top: 9px; }
+.strength-comparison summary strong { margin-inline-start: 7px; }
+.strength-comparison p { line-height: 1.55; }
+.work-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.7rem 3rem;
+  align-items: center;
+  font-size: .78rem;
+  gap: 6px;
+}
+.work-comparison > * + * { text-align: right; font-variant-numeric: tabular-nums; }
+.work-bars { display: grid; gap: 3px; margin-top: 6px; }
+.work-bars span { display: block; height: 4px; background: var(--color-accent); border-radius: 4px; }
+.work-bars span + span { background: var(--color-muted); opacity: .52; }
+.accessory-idea { border-top: 1px solid var(--color-line); padding-top: 10px; font-size: .87rem; }
+.accessory-idea p { margin-top: 5px; }
+.partner-calendar table { table-layout: fixed; width: 100%; text-align: left; font-size: .8rem; line-height: 1.4; }
+.partner-calendar th, .partner-calendar td { padding: 9px 5px; border-bottom: 1px solid var(--color-line); }
+.partner-calendar th { font-weight: 590; }
+.partner-calendar thead th { color: var(--color-muted); }
+.partner-calendar th:first-child { width: 24%; }
+.partner-calendar tr[data-today="true"] > * { background: var(--soft); }
+.partner-calendar tr[data-today="true"] th { color: var(--color-accent-ink); }
+.partner-section:not(details), .plan-inputs, .plan-inputs form { display: grid; gap: 11px; grid-template-columns: minmax(0, 1fr); }
+.partner-section h3 { margin-block: 3px; }
+.partner-section select { width: 5rem; }
+.partner-target { display: grid; grid-template-columns: minmax(3rem, .6fr) minmax(2rem, 1.4fr) auto; align-items: center; gap: 10px; font-size: .81rem; }
+.partner-target progress { display: block; width: 100%; height: 10px; accent-color: var(--color-accent); border-radius: 9px; overflow: hidden; }
+.partner-target progress::-webkit-progress-bar { background: var(--color-sunk); }
+.partner-target progress::-webkit-progress-value { background: var(--color-accent); }
+.partner-badges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.partner-badges li {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: .72rem;
+  line-height: 1.35;
+  color: var(--color-muted);
+  background: var(--color-sunk);
+  padding: 12px 9px;
+  border-radius: 13px;
+}
+.partner-badges li[data-earned="true"] { background: var(--soft); color: var(--color-accent-ink); }
+.partner-cheer { display: flex; gap: 10px; align-items: flex-start; font-size: .84rem; background: var(--soft); border-radius: 14px; padding: 12px; }
+.partner-cheer svg { flex-shrink: 0; color: var(--color-accent-ink); }
+.plan-inputs { font-size: .84rem; }
+.plan-inputs label { display: grid; min-width: 0; gap: 6px; }
+.plan-inputs input { min-width: 0; max-width: 100%; font-size: 1rem; }
+.cheer-choices { display: flex; gap: 0 12px; flex-wrap: wrap; }
+.month-recap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.month-stat { min-width: 0; border-radius: 16px; padding: 13px; background: var(--color-sunk); font-size: .79rem; }
+.month-stat b { display: inline-block; color: var(--color-accent-ink); font: 610 2rem/1.25 var(--font-display); }
+.month-stat p { margin-top: 3px; }
+@media (max-width: 380px) {
+  .partner-calendar table { font-size: .72rem; }
+  .partner-calendar td, .partner-calendar th { padding-inline: 3px; }
+  .partner-badges { grid-template-columns: 1fr; }
+  .partner-badges li { flex-direction: row; align-items: center; gap: 8px; }
+  .partner-badges li svg { flex-shrink: 0; }
+  .partner-badges li span { margin-inline-start: auto; }
+  .month-stat { padding: 9px; }
+}

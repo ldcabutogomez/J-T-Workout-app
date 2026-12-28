@@ -1,0 +1,14 @@
+.corner-settings p, .corner-settings label, .corner-settings summary { font-size: .85rem; line-height: 1.5; color: var(--color-ink-2); }
+.corner-settings summary { cursor: pointer; padding-block: 12px; font-weight: 600; }
+.corner-settings p:empty { display: none; }
+.today-dashboard > .today-corner { grid-column: 1/-1; }
+.today-corner h2, .corner-plans p { display: flex; gap: 8px; align-items: center; }
+.today-corner h2 svg { color: var(--color-accent-ink); }
+.today-corner dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(110px,100%),1fr)); gap: 16px; margin: 12px 0; }
+.today-corner dt { font-size: .82rem; color: var(--color-ink-2); }
+.today-corner dd { font: 600 1.82rem/1.1 var(--font-display); letter-spacing: -.025em; }
+.today-corner dl > div:first-child dd { color: var(--color-accent-ink); }
+.hrv-spark { display: flex; align-items: end; gap: 3px; height: 21px; margin-block: 3px; }
+.hrv-spark span { background-color: var(--color-accent-ink); border-radius: 2px; width: 9px; }
+.corner-plans { padding-top: 5px; border-top: 1px solid var(--color-line); margin-top: 14px; }
+.corner-plans p { padding-top: 6px; flex-wrap: wrap; justify-content: space-between; font-size: .82rem; }

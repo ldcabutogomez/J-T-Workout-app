@@ -153,3 +153,27 @@ test('variation training maxes import entry by entry: good ones kept, bad ones d
   assert.equal((await third.getProfiles())[0].variationTrainingMaxes, undefined, 'a wrong-shaped field is dropped whole');
   assert.equal(sanitizeProfile(profile({ variationTrainingMaxes: {} })).variationTrainingMaxes !== undefined, true, 'an empty record is fine');
 });
+
+test('workout view and scroll preference round-trip per lifter, legacy profiles remain opt-in', async () => {
+  const original = new StorageService('focus-original', 'test_focus_original');
+  await original.saveProfile(profile({ id: 'a', workoutView: 'focus', autoAdvanceFull: true }));
+  await original.saveProfile(profile({ id: 'b', workoutView: 'full', autoAdvanceFull: false }));
+  const backup = await original.exportBackup();
+  const restored = new StorageService('focus-restored', 'test_focus_restored');
+  assert.equal((await restored.importBackup(backup, 'replace-all')).success, true);
+  const profiles = await restored.getProfiles();
+  assert.equal(profiles.find(p => p.id === 'a')?.workoutView, 'focus');
+  assert.equal(profiles.find(p => p.id === 'a')?.autoAdvanceFull, true);
+  assert.equal(profiles.find(p => p.id === 'b')?.workoutView, 'full');
+  assert.equal(profiles.find(p => p.id === 'b')?.autoAdvanceFull, false);
+  const legacy = migrateBackup({ ...JSON.parse(backup), version: 7, profiles: [
+    profile(), { ...profile({ id: 'bad' }), workoutView: 'unknown', autoAdvanceFull: 'yes' },
+  ] });
+  assert.ok(legacy.ok);
+  assert.equal(legacy.value.version, SCHEMA_VERSION);
+  assert.ok(Array.isArray(legacy.value.profiles));
+  for (const p of legacy.value.profiles) {
+    assert.equal(p.workoutView, undefined);
+    assert.equal(p.autoAdvanceFull, undefined);
+  }
+});

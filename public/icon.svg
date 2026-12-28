@@ -1,8 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="J&amp;T 2.0">
-  <rect width="512" height="512" rx="112" fill="#1b1a17"/>
-  <rect x="96" y="243" width="320" height="26" rx="13" fill="#f4f0e8"/>
-  <rect x="140" y="156" width="46" height="200" rx="14" fill="#f4f0e8"/>
-  <rect x="326" y="156" width="46" height="200" rx="14" fill="#f4f0e8"/>
-  <rect x="92" y="196" width="38" height="120" rx="12" fill="#f4f0e8"/>
-  <rect x="382" y="196" width="38" height="120" rx="12" fill="#f4f0e8"/>
+  <defs>
+    <linearGradient id="sea" x2=".35" y2="1">
+      <stop stop-color="#184254"/><stop offset=".55" stop-color="#091824"/><stop offset="1" stop-color="#050c14"/>
+    </linearGradient>
+    <linearGradient id="ice" x1=".2" y1="0" x2=".75" y2="1">
+      <stop stop-color="#e3fbff"/><stop offset=".48" stop-color="#93ebff"/><stop offset="1" stop-color="#38bbeb"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sea)"/>
+  <path fill="#0c2434" d="M0 386Q155 314 296 368T512 336V512H0Z"/>
+  <path fill="#143042" d="M0 422Q130 362 293 411T512 364V512H0Z"/>
+  <path fill="#1c4353" d="M0 468Q134 419 275 455T512 402V512H0Z"/>
+  <path transform="translate(85 147) scale(5.6)" fill="url(#ice)" d="M0 36 19 0H31L12 36ZM18 36 37 0H49L30 36ZM36 36 49 11H61L48 36Z"/>
 </svg>

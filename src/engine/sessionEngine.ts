@@ -1,3 +1,4 @@
+import { removePair, rotatePair } from './supersets';
 import { type AccessoryPlan, EQUIPMENT, validAccessoryPlans } from '../program/lowerAccessories';
 import { stampFor } from './cycles';
 import type {
@@ -283,11 +284,13 @@ export function logSet(
     }
     if (percentage) {
       const mismatch = actualReps !== set.prescribedReps;
-      exercise.manualLoadDecisionPending = mismatch;
+      const remainingBackoffs = exercise.sets.filter(item => item.type === 'backoff' && !item.completed);
+      exercise.manualLoadDecisionPending = mismatch && remainingBackoffs.length > 0;
       exercise.rmMismatchWarning = mismatch
-        ? `Target was ${set.prescribedReps} reps; ${actualReps} were logged. Choose the back-off load explicitly.`
+        ? `Target was ${set.prescribedReps} reps; ${actualReps} were logged.`
+          + (exercise.manualLoadDecisionPending ? ' Choose the back-off load explicitly.' : '')
         : undefined;
-      for (const followup of exercise.sets.filter((item) => item.type === 'backoff' && !item.completed)) {
+      for (const followup of remainingBackoffs) {
         if (followup.userLoadOverride) continue;
         followup.load = mismatch
           ? null
@@ -299,6 +302,7 @@ export function logSet(
     }
   }
 
+  rotatePair(next, exercise, set);
   next.updatedTime = now;
   return next;
 }
@@ -549,7 +553,7 @@ export function removeExtraSet(session: WorkoutSession, slotId: string, setId: s
     throw new Error('Keep at least one set or remove this exercise instead.');
   }
   return {
-    ...session,
+    ...(extra.sets.length === 1 ? removePair(session, slotId, now) : session),
     updatedTime: now,
     exercises: session.exercises.map((exercise) => (exercise.slotId === slotId ? { ...exercise, sets: exercise.sets.filter((item) => item.setId !== setId) } : exercise)),
   };
@@ -562,7 +566,7 @@ export function removeExtraExercise(session: WorkoutSession, slotId: string, now
   if (session.workoutKind === 'custom' && session.exercises.length === 1) {
     throw new Error('Add another exercise first, or discard this custom workout.');
   }
-  return { ...session, updatedTime: now, exercises: session.exercises.filter((exercise) => exercise.slotId !== slotId) };
+  return { ...removePair(session, slotId, now), updatedTime: now, exercises: session.exercises.filter((exercise) => exercise.slotId !== slotId) };
 }
 
 function makeAccessory(plan: AccessoryPlan, session: WorkoutSession, history: WorkoutSession[]): LoggedExercise {

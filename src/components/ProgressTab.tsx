@@ -1,3 +1,6 @@
+import { HistoryTrigger, ExerciseHistory } from './ExerciseHistory';
+import type { SaveEquipment } from './EquipmentSettings';
+import type { Movement } from '../engine/movementHistory';
 import { isLowerAccessory } from '../program/extraCatalog';
 import { findTopSet, historyKey, historyLabel } from '../engine/extras';
 import React, { useState } from 'react';
@@ -20,12 +23,15 @@ interface ProgressTabProps {
   profile: UserProfile | null;
   history: WorkoutSession[];
   runs: RunSession[];
+  onSaveEquipment?: SaveEquipment;
+  onUpdateProfile?: (next: UserProfile) => Promise<boolean>;
   onEditSession: (session: WorkoutSession) => void;
   onDeleteSession: (sessionId: string, isDemo?: boolean) => void;
   onDeleteRun: (runId: string) => void;
 }
 
-export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSession, onDeleteRun }: ProgressTabProps) {
+export function ProgressTab({ profile, history, runs, onSaveEquipment, onUpdateProfile, onEditSession, onDeleteSession, onDeleteRun }: ProgressTabProps) {
+  const [historyTarget, setHistoryTarget] = useState<Movement>();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string>('');
   const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(null);
@@ -73,7 +79,9 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
 
   return (
     <div className="progress-page">
-      <AnalyticsDashboard profile={profile} history={history} />
+      {historyTarget && onSaveEquipment && <ExerciseHistory movement={historyTarget} profile={profile} history={history}
+        activeSession={null} onSave={onSaveEquipment} onClose={() => setHistoryTarget(undefined)} />}
+      <AnalyticsDashboard onUpdateProfile={onUpdateProfile} profile={profile} history={history} />
       <RunProgress runs={runs} onDelete={onDeleteRun} />
 
       <section className="progress-goal flex items-center gap-4 card p-5">
@@ -147,7 +155,9 @@ export function ProgressTab({ profile, history, runs, onEditSession, onDeleteSes
             {open && <div className="border-t border-line mt-2 pt-3 space-y-2">
               {session.note && <p className="whitespace-pre-wrap rounded-xl bg-sunk p-2 text-xs text-ink-2"><strong>Workout note:</strong> {session.note}</p>}
               {session.encouragementMessage && <p className="text-xs text-accent-ink bg-accent/10 rounded-xl p-2">{session.encouragementMessage}</p>}
-              {session.exercises.filter((exercise) => exercise.sets.some((set) => set.completed)).map((exercise) => <div key={exercise.slotId} className="bg-surface rounded-xl p-2"><strong className="text-xs">{exercise.isExtra ? 'Extra' : exercise.tier} · {historyLabel(exercise)}</strong>{exercise.userNote && <p className="mt-1 whitespace-pre-wrap text-xs italic text-ink-2">{exercise.userNote}</p>}{exercise.swappedFrom && <span className="ml-1 text-xs text-muted">(swapped from {exercise.swappedFrom.exerciseName})</span>}<div className="flex flex-wrap gap-1 mt-1">{exercise.sets.filter((set) => set.completed).map((set) => <span key={set.setId} className="text-xs font-mono bg-paper border border-line rounded px-1.5 py-0.5">{set.actualReps}r @ {set.load}{set.unit}</span>)}</div></div>)}
+              {session.exercises.filter((exercise) => exercise.sets.some((set) => set.completed)).map((exercise) => <div key={exercise.slotId} className="bg-surface rounded-xl p-2"><strong className="text-xs">{exercise.isExtra ? 'Extra' : exercise.tier} · {onSaveEquipment && !session.isDemo
+                ? <HistoryTrigger label={historyLabel(exercise)} movement={{ ...exercise, unit: session.settingsSnapshot.unit }} onOpen={setHistoryTarget} />
+                : historyLabel(exercise)}</strong>{exercise.userNote && <p className="mt-1 whitespace-pre-wrap text-xs italic text-ink-2">{exercise.userNote}</p>}{exercise.swappedFrom && <span className="ml-1 text-xs text-muted">(swapped from {exercise.swappedFrom.exerciseName})</span>}<div className="flex flex-wrap gap-1 mt-1">{exercise.sets.filter((set) => set.completed).map((set) => <span key={set.setId} className="text-xs font-mono bg-paper border border-line rounded px-1.5 py-0.5">{set.actualReps}r @ {set.load}{set.unit}</span>)}</div></div>)}
               <div className="flex justify-end gap-2 pt-2">{!session.isDemo && <button onClick={() => onEditSession(session)} className="px-3 py-2 rounded-xl bg-sunk text-xs font-bold">Edit without advancing</button>}<button onClick={() => onDeleteSession(session.sessionId, session.isDemo)} className="px-3 py-2 rounded-xl text-bad text-xs font-bold"><Trash2 className="inline w-3 h-3 mr-1" />Delete</button></div>
             </div>}
           </article></div>;

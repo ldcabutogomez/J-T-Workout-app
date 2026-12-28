@@ -39,7 +39,8 @@ export function applyTheme(theme: ColorTheme): void {
   }
 }
 
-export function applyAppearance(profile: { id: string; colorTheme?: ColorTheme; appearanceMode?: AppearanceMode; seasonalTheme?: SeasonalTheme }): void {
+export function applyAppearance(profile: { id: string; wallpaper?: string; colorTheme?: ColorTheme; appearanceMode?: AppearanceMode; seasonalTheme?: SeasonalTheme }): void {
+  document.documentElement.dataset.wallpaper = profile.wallpaper ?? 'shore';
   const theme = themeForProfile(profile);
   applyTheme(theme);
   const requested = profile.appearanceMode ?? 'system';

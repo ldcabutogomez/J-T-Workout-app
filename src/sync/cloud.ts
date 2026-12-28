@@ -1,3 +1,4 @@
+import { cleanPartnerPlan, type PartnerPlan } from '../engine/partnerPlan';
 import { parseSnapshot, type PartnerSnapshot } from '../engine/leaderboard';
 
 /** Unambiguous alphabet (no 0/O/1/I) matching the `^[A-Z2-9]{10,32}$` check in supabase/schema.sql. */
@@ -76,7 +77,9 @@ export async function pushSnapshot(
   snapshot: PartnerSnapshot,
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  await rpc<void>(config, 'push_snapshot', { p_code: code, p_device: snapshot.deviceId, p_snapshot: snapshot }, fetchImpl);
+  // Recheck local consent if this request was assembled before an unlink.
+  const payload = snapshot.pair && !readPartnerPlan(code, snapshot.profileId) ? { ...snapshot, pair: undefined } : snapshot;
+  await rpc<void>(config, 'push_snapshot', { p_code: code, p_device: snapshot.deviceId, p_snapshot: payload }, fetchImpl);
 }
 
 /** Every valid snapshot for this pairing, including our own. Malformed entries are dropped. */
@@ -107,7 +110,7 @@ export function describeKey(anonKey: string): 'legacy JWT' | 'publishable' | 'un
 
 // Device-local pairing state. Deliberately outside IndexedDB and backups: a restored backup must never
 // silently re-link a phone to someone's old pairing.
-const KEYS = { device: 'jnt2_device_id', code: 'jnt2_pair_code', me: 'jnt2_sync_profile' } as const;
+const KEYS = { device: 'jnt2_device_id', code: 'jnt2_pair_code', me: 'jnt2_sync_profile', plan: 'jnt2_partner_plan' } as const;
 
 function read(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -126,6 +129,30 @@ export function getDeviceId(): string {
 }
 
 export const loadPairing = () => ({ code: read(KEYS.code), profileId: read(KEYS.me) });
-export const savePairing = (code: string, profileId: string) => { write(KEYS.code, code); write(KEYS.me, profileId); };
-export const saveSyncProfile = (profileId: string) => write(KEYS.me, profileId);
-export const clearPairing = () => { write(KEYS.code, null); write(KEYS.me, null); };
+export const savePairing = (code: string, profileId: string) => { write(KEYS.plan, null); write(KEYS.code, code); write(KEYS.me, profileId); };
+export const saveSyncProfile = (profileId: string) => {
+  if (read(KEYS.me) !== profileId) write(KEYS.plan, null);
+  write(KEYS.me, profileId);
+};
+export const clearPairing = () => { write(KEYS.plan, null); write(KEYS.code, null); write(KEYS.me, null); };
+
+/** A new pairing or profile must opt in again. No pairing details go into profile backups. */
+export function readPartnerPlan(code: string, profileId: string): PartnerPlan | undefined {
+  if (!code || !profileId || read(KEYS.me) !== profileId || read(KEYS.code) !== code) return;
+  try {
+    const stored = JSON.parse(read(KEYS.plan) ?? 'null');
+    if (stored?.granted === true && stored.code === code && stored.profileId === profileId) return cleanPartnerPlan(stored.plan);
+  } catch { /* No opt-in on missing or malformed data. */ }
+}
+
+export function storePartnerPlan(code: string, profileId: string, plan: PartnerPlan | undefined): boolean {
+  if (!code || !profileId || read(KEYS.me) !== profileId || read(KEYS.code) !== code) return false;
+  const clean = cleanPartnerPlan(plan);
+  if (plan && (!clean || (plan.encouragement && !clean.encouragement) || (plan.proposedAt && !clean.proposedAt))) return false;
+  const encoded = clean ? JSON.stringify({ granted: true, code, profileId, plan: clean }) : null;
+  try {
+    if (encoded === null) localStorage.removeItem(KEYS.plan);
+    else localStorage.setItem(KEYS.plan, encoded);
+    return localStorage.getItem(KEYS.plan) === encoded;
+  } catch { return false; }
+}

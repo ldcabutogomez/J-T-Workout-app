@@ -124,6 +124,12 @@ export interface UserProfile {
   keepScreenOn?: boolean;
   /** Bigger numbers and tap targets for a set, for reading across a gym. */
   largeGymMode?: boolean;
+  workoutView?: 'full' | 'focus';
+  autoAdvanceFull?: boolean;
+  equipment?: import('../engine/equipment').EquipmentPreferences;
+  training?: import('../engine/training').TrainingPreferences;
+  wallpaper?: import('../lib/personalization').Wallpaper;
+  dashboardOrder?: import('../lib/personalization').DashboardCard[];
   unlockedBadges?: UnlockedBadge[];
   avatar?: ProfileAvatar;
   /** Equipped flair id (see lib/perks.ts): a small badge on your avatar and a title next to your name. */
@@ -267,6 +273,9 @@ export interface LoggedExercise {
 }
 
 export interface WorkoutSession {
+  /** This session's pairs refer only to stable exercise slot ids. */
+  supersets?: [string, string][];
+  supersetNext?: string;
   sessionId: string;
   workoutKind?: 'program' | 'custom';
   customName?: string;
@@ -351,7 +360,7 @@ export interface RunSession {
 }
 
 export interface BackupExportData {
-  version: 2 | 3 | 4 | 5 | 6 | 7;
+  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   timestamp: number;
   profiles: UserProfile[];
   sessions: WorkoutSession[];
