@@ -98,7 +98,7 @@ export function CornerSettings({ profile, history }: Props) {
   </section>;
 }
 
-export function CornerCard({ profile, history, week, day }: Props & { week: number; day: number }) {
+export function CornerCard({ profile, history, week, day, rollover }: Props & { week: number; day: number; rollover?: boolean }) {
   const summary = summaries.get(profile.id);
   if (!summary) return null;
   const { hrv, resting, sleep, miles, workload, plans } = summary;
@@ -127,7 +127,7 @@ export function CornerCard({ profile, history, week, day }: Props & { week: numb
     </dl>
     {hrv.length > 0 && <p className="text-xs text-muted">HRV through {date(hrv.at(-1)!.day)} · {hrv.map(r => r.value).join(' → ')} ms</p>}
     <div className="corner-plans">
-      {!profile.cycleCompleted && <p>J&amp;T · Week {week}, Day {day}<strong>{duration ? '~' + duration + ' min' : 'Learning your pace'}</strong></p>}
+      {!profile.cycleCompleted && <p>J&amp;T · Week {week}, {rollover ? 'Rollover' : 'Day ' + day}<strong>{duration ? '~' + duration + ' min' : 'Learning your pace'}</strong></p>}
       {plans.map((plan, i) => <p key={i}>{date(plan.day)} · {plan.time} · {plan.sport}<strong>{Math.round(plan.minutes)} min</strong></p>)}
     </div>
   </section>;

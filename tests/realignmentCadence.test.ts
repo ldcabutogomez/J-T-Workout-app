@@ -3,8 +3,9 @@ import test from 'node:test';
 import { completeSession, profile } from './helpers';
 import { applyPosition, planRealignment, positionOf } from '../src/engine/realignment';
 import {
-  ALL_SLOTS, catchUp, fromDateKey, isValidSchedule, missedCount, nextWorkout, slotDate, weekAgenda,
+  ALL_SLOTS, fromDateKey, isValidSchedule, missedCount, nextWorkout, slotDate, weekAgenda,
 } from '../src/engine/schedule';
+import { realignCalendar } from '../src/engine/rollover';
 import { makeSkippedSession } from '../src/engine/sessionEngine';
 import { getDayPrescription } from '../src/program/prescriptions';
 
@@ -28,18 +29,18 @@ test('December 28 fills the W5D4 gap and leaves the two early W6 workouts in his
   const plan = planRealignment(user, history, null, monday);
   const { schedule } = plan.position;
   assert.deepEqual(plan.next, { week: 5, day: 4 });
-  assert.deepEqual(catchUp(user.schedule!, history, monday), schedule, 'Program and Settings fill the same days');
+  assert.deepEqual(realignCalendar(user.schedule!, history, monday), schedule, 'Program and Settings fill the same days');
   assert.deepEqual(plan.recorded, { completed: 21, partial: 0, skipped: 0 });
   assert.equal(plan.remaining, 27);
-  assert.deepEqual(nextWorkout(schedule, history, monday), { ...plan.next, date: monday, reason: 'today' });
+  assert.deepEqual(nextWorkout(schedule, history, monday), { week: 7, day: 1, date: monday, reason: 'today' });
   assert.equal(missedCount(schedule, history, monday), 0);
   assert.deepEqual(weekAgenda(schedule, history, monday, monday).flatMap(day => day.items.map(i => [i.key, day.date])), [
-    ['W5D4', monday], ['W6D3', '2026-12-29'], ['W6D4', '2026-12-31'], ['W7D1', '2027-01-01'],
+    ['W7D1', monday], ['W7D2', '2026-12-29'], ['W5D4', '2026-12-30'], ['W6D3', '2026-12-31'], ['W6D4', '2027-01-01'],
   ]);
   assert.deepEqual(weekAgenda(schedule, history, '2026-12-21', monday).flatMap(day => day.items.map(i => [i.key, day.date])), [
     ['W6D1', '2026-12-21'], ['W6D2', '2026-12-22'],
   ]);
-  assert.equal(slotDate(schedule, 12, 4), '2027-02-11');
+  assert.equal(slotDate(schedule, 12, 4), '2027-02-12');
   const updated = applyPosition(user, plan.position);
   assert.deepEqual(updated, { ...user, currentWeek: 5, currentDay: 4, schedule });
   assert.deepEqual(applyPosition(updated, positionOf(user)), before.user);
@@ -55,7 +56,7 @@ test('starting at W1D4 continues directly into W2 that same calendar week', () =
   const plan = planRealignment(user, history, null, monday);
   assert.deepEqual(plan.next, { week: 1, day: 4 });
   assert.deepEqual(ALL_SLOTS.slice(3, 8).map(s => slotDate(plan.position.schedule, s.week, s.day)),
-    [monday, '2026-12-29', '2026-12-31', '2027-01-01', '2027-01-04']);
+    ['2026-12-30', monday, '2026-12-29', '2026-12-31', '2027-01-01']);
 });
 
 test('off-day completions and partials use weekly capacity while skips only retire the program slot', () => {
@@ -92,7 +93,7 @@ test('occupied training days are protected and unrelated history cannot move the
   assert.equal(slotDate(plan.position.schedule, 1, 1), '2026-12-29');
 });
 
-test('all 35 weekday combinations use the next available dates from every weekday, including unsorted settings', () => {
+test('with automatic rollover off, all 35 weekday combinations use the next available dates from every weekday, including unsorted settings', () => {
   const sample = completeSession();
   const records = ALL_SLOTS.map(({ week, day }, i) => ({
     ...sample, week, day, sessionId: 'prior-' + i, completedTime: new Date(2026, 5, i + 1, 12).getTime(),
@@ -106,7 +107,7 @@ test('all 35 weekday combinations use the next available dates from every weekda
     for (let start = 0; start < 7; start++) {
       const count = cases++ % 48;
       const days = start % 2 ? [...preferred].reverse() : [...preferred];
-      const user = profile({ schedule: { anchor: '2026-07-06', days, moves: { W12D4: '2030-01-01' } } });
+      const user = profile({ schedule: { anchor: '2026-07-06', autoRollover: false, days, moves: { W12D4: '2030-01-01' } } });
       const plan = planRealignment(user, records.slice(0, count), null, calendar[start]);
       const { schedule } = plan.position;
       const expected = calendar.filter((_, i) => i >= start && preferred.includes(i % 7)).slice(0, 48 - count);
@@ -134,7 +135,7 @@ test('training stays on the same local dates across both DST boundaries and leap
 });
 
 test('automatic repair is a no-op for a current calendar and never opens another cycle', () => {
-  const user = profile({ schedule: standard });
+  const user = profile({ schedule: { ...standard, autoRollover: true } });
   const aligned = planRealignment(user, [], null, monday);
   assert.deepEqual(aligned.position, positionOf(user));
   assert.deepEqual(aligned.changes, []);

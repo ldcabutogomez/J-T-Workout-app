@@ -165,6 +165,7 @@ function validatePrescriptionSnapshot(value: unknown, week: number, day: number)
 function validateSession(value: unknown, profileIds: Set<string>): value is WorkoutSession {
   if (!isObject(value)) return false;
   return typeof value.sessionId === 'string' && value.sessionId.trim().length > 0
+    && (value.rollover === undefined || (typeof value.rollover === 'boolean' && value.workoutKind !== 'custom'))
     && (value.workoutKind === undefined || value.workoutKind === 'program' || value.workoutKind === 'custom')
     && (value.customName === undefined || (typeof value.customName === 'string' && value.customName.trim().length > 0 && value.customName.length <= 60))
     && (value.customTemplateId === undefined || (typeof value.customTemplateId === 'string' && value.customTemplateId.length <= 100))
@@ -327,6 +328,7 @@ function consistentHistory(session: WorkoutSession): boolean {
 function matchesOriginal(draft: WorkoutSession, original: WorkoutSession): boolean {
   return sameWorkout(draft, original)
     && (draft.workoutKind ?? 'program') === (original.workoutKind ?? 'program')
+    && draft.rollover === original.rollover
     && draft.customTemplateId === original.customTemplateId
     && draft.customName === original.customName
     && draft.completedTime === original.completedTime && draft.advancedAt === original.advancedAt
@@ -716,8 +718,8 @@ export class StorageService {
     return hasUndo(await this.recoveryDatabase(), profile);
   }
 
-  previewRealignment(profile: UserProfile, history: WorkoutSession[], date: string | null = null, undo = false) {
-    return this.enqueue(async () => stageRecovery(await this.recoveryDatabase(), profile, history, date, undo));
+  previewRealignment(profile: UserProfile, history: WorkoutSession[], date: string | null = null, undo = false, rollover?: boolean) {
+    return this.enqueue(async () => stageRecovery(await this.recoveryDatabase(), profile, history, date, undo, rollover));
   }
 
   confirmRealignment(preview: RecoveryPreview) {

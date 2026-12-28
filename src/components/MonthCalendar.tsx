@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ProfileSchedule, RunSession, UserProfile, WorkoutSession } from '../types';
-import { addDays, addMonths, mondayOf, fromDateKey, monthGrid, monthStartOf, rangeAgenda, WEEKDAY_LABELS, type AgendaItem, type DateKey } from '../engine/schedule';
+import { dayLabel, addDays, addMonths, mondayOf, fromDateKey, monthGrid, monthStartOf, rangeAgenda, WEEKDAY_LABELS, type AgendaItem, type DateKey } from '../engine/schedule';
 import { formatRunDistance, RUN_TYPE_LABELS, runDateKey } from '../engine/runs';
 
 interface MonthCalendarProps {
@@ -82,7 +82,7 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
     const d = fromDateKey(date);
     const lead = `${WEEKDAY_LABELS[(d.getDay() + 6) % 7]} ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
     const details = [
-      ...items.map((item) => `Day ${item.day} ${item.lift}, ${STATUS_WORD[item.status]}`),
+      ...items.map((item) => `${dayLabel(item)} ${item.lift}, ${STATUS_WORD[item.status]}`),
       ...dayRuns.map((run) => `${RUN_TYPE_LABELS[run.runType]} run, ${formatRunDistance(run.distanceMeters, run.distanceUnit)}`),
     ];
     return details.length === 0 ? `${lead}, rest day` : `${lead}: ${details.join('; ')}`;
@@ -139,7 +139,7 @@ export function MonthCalendar({ schedule, profile, history, runs, today, month, 
                             className={`event-dot rounded-full border-2 ${calendarDotClass(item)}`} />
                           <strong>{item.lift}</strong>
                         </span>
-                        <span>W{item.week} · Day {item.day}</span>
+                        <span>W{item.week} · {dayLabel(item)}</span>
                         <span className="capitalize">{STATUS_WORD[item.status]}</span>
                       </span>
                     ))}

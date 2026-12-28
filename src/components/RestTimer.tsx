@@ -1,3 +1,4 @@
+import { TapButton } from './TapButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Timer, X } from 'lucide-react';
@@ -167,49 +168,49 @@ export const RestTimer: React.FC<RestTimerProps> = ({
 
           {/* Quick preset buttons based on GZCL Tier guidelines */}
           <div className="grid grid-cols-3 gap-1.5 mb-3">
-            <button
+            <TapButton
               onClick={() => startTimer(defaultT3Sec)}
               className="bg-sunk hover:bg-line text-ink py-2 rounded-xl text-xs font-bold transition active:scale-95 border border-line"
             >
               <span className="block text-xs text-accent-ink font-mono">T3</span>
               {formatTime(defaultT3Sec)}
-            </button>
-            <button
+            </TapButton>
+            <TapButton
               onClick={() => startTimer(defaultT2Sec)}
               className="bg-sunk hover:bg-line text-ink py-2 rounded-xl text-xs font-bold transition active:scale-95 border border-line"
             >
               <span className="block text-xs text-accent-ink font-mono">T2</span>
               {formatTime(defaultT2Sec)}
-            </button>
-            <button
+            </TapButton>
+            <TapButton
               onClick={() => startTimer(defaultT1Sec)}
               className="bg-sunk hover:bg-line text-ink py-2 rounded-xl text-xs font-bold transition active:scale-95 border border-line"
             >
               <span className="block text-xs text-accent-ink font-mono">T1</span>
               {formatTime(defaultT1Sec)}
-            </button>
+            </TapButton>
           </div>
 
           {/* Quick steppers */}
           <div className="flex gap-1.5 mb-3">
-            <button
+            <TapButton grow
               onClick={() => adjustTimer(-15)}
               className="flex-1 bg-sunk/80 hover:bg-sunk text-ink-2 py-1.5 rounded-xl text-xs font-mono font-bold transition active:scale-95 border border-line"
             >
               -15s
-            </button>
-            <button
+            </TapButton>
+            <TapButton grow
               onClick={() => adjustTimer(15)}
               className="flex-1 bg-sunk/80 hover:bg-sunk text-ink-2 py-1.5 rounded-xl text-xs font-mono font-bold transition active:scale-95 border border-line"
             >
               +15s
-            </button>
-            <button
+            </TapButton>
+            <TapButton grow
               onClick={() => adjustTimer(30)}
               className="flex-1 bg-sunk/80 hover:bg-sunk text-ink-2 py-1.5 rounded-xl text-xs font-mono font-bold transition active:scale-95 border border-line"
             >
               +30s
-            </button>
+            </TapButton>
           </div>
 
           {isRunning && (

@@ -163,7 +163,11 @@ export interface ProfileSchedule {
   anchor: string;
   /** Weekday offsets from Monday (0 to 6) for program Day 1 to Day 4. */
   days: number[];
-  /** Dates the lifter dragged a workout to, keyed like 'W3D2'. Everything else follows anchor + days. */
+  /** Enabled by the lifter in Training days or during a confirmed realignment. */
+  autoRollover?: boolean;
+  /** Existing program slots scheduled as extra sessions, including manual rollovers. */
+  rollovers?: string[];
+  /** One-off dates keyed like 'W3D2'. Everything else follows anchor + days. */
   moves: Record<string, string>;
 }
 
@@ -278,6 +282,8 @@ export interface WorkoutSession {
   supersetNext?: string;
   sessionId: string;
   workoutKind?: 'program' | 'custom';
+  /** Display only. Keep the original workbook coordinates for prescriptions and history. */
+  rollover?: boolean;
   customName?: string;
   customTemplateId?: string;
   /** The lifter's note for the whole workout. */
@@ -360,7 +366,7 @@ export interface RunSession {
 }
 
 export interface BackupExportData {
-  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   timestamp: number;
   profiles: UserProfile[];
   sessions: WorkoutSession[];

@@ -1,3 +1,4 @@
+import { TapButton } from './TapButton';
 import type { DashboardCard } from '../lib/personalization';
 import { CornerCard } from './Corner';
 import { SupersetPicker } from './SupersetPicker';
@@ -6,7 +7,7 @@ import type { AccessoryChange, LowerId } from '../program/lowerAccessories';
 import { prescriptionSummary } from '../program/prescriptionSummary';
 import { isLowerAccessory } from '../program/extraCatalog';
 import { cleanNote, lastExtraSet } from '../engine/sessionEngine';
-import { groupOfDay } from '../engine/schedule';
+import { dayLabel, groupOfDay } from '../engine/schedule';
 import { historyKey } from '../engine/extras';
 import { AddExerciseSheet } from './AddExerciseSheet';
 import { programExercises, requiredExercises } from '../engine/extras';
@@ -195,11 +196,11 @@ export function TodayTab({
     const done = !next && Boolean(profile.cycleCompleted);
     const whenText = !slot.date ? '' : slot.reason === 'today' ? 'Today' : slot.reason === 'missed' ? `Missed · was ${fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long' })}` : fromDateKey(slot.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
     const primary = prescription.exercises[0];
-    const title = primary.swappedFrom ? `Day ${slot.day} — ${primary.exerciseName}` : prescription.title;
+    const title = slot.rollover ? 'Rollover · ' + primary.exerciseName : primary.swappedFrom ? `Day ${slot.day} — ${primary.exerciseName}` : prescription.title;
     const cards: Record<DashboardCard, React.ReactNode> = {
       week: weekStrip,
       outlook: (
-        <SessionOutlook profile={profile} prescription={prescription} onOpenProgram={onOpenProgram} />
+        <SessionOutlook rollover={slot.rollover} profile={profile} prescription={prescription} onOpenProgram={onOpenProgram} />
       ),
       plan: (
         <section className="card today-plan">
@@ -231,7 +232,7 @@ export function TodayTab({
                 </div>
               )}
               <div className="today-plan-actions">
-                <button type="button" disabled={missing.length > 0} onClick={() => onStartWorkout()} className="btn-primary"><Play size={16} aria-hidden /> Start workout</button>
+                <TapButton disabled={missing.length > 0} onClick={() => onStartWorkout()} className="btn-primary"><Play size={16} aria-hidden /> Start workout</TapButton>
                 <button type="button" onClick={() => onSkipSession()} className="btn-secondary">Skip</button>
               </div>
               {customize}
@@ -299,12 +300,12 @@ export function TodayTab({
             {done ? 'Cycle complete.' : groupOfDay(slot.day) === 'legs' ? 'Lower body.' : 'Upper body.'}{' '}
             <span className="text-accent-ink">{done ? 'All 12 weeks.' : primary.exerciseName}</span>
           </h1>
-          <p className="coast-subtitle">{done ? 'Your finished cycle stays in history.' : `Week ${slot.week} of 12 · Day ${slot.day} of 4`}</p>
+          <p className="coast-subtitle">{done ? 'Your finished cycle stays in history.' : `Week ${slot.week} of 12 · ${slot.rollover ? 'Rollover' : dayLabel(slot) + ' of 4'}`}</p>
         </div>
 
         {order.map(id => <React.Fragment key={id}>
           {cards[id]}
-          {id === 'goal' && <CornerCard profile={profile} history={history} week={slot.week} day={slot.day} />}
+          {id === 'goal' && <CornerCard rollover={slot.rollover} profile={profile} history={history} week={slot.week} day={slot.day} />}
         </React.Fragment>)}
         {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
       </div>
@@ -335,7 +336,7 @@ export function TodayTab({
       {sheet}
       {editor}
       {!focus && <div className="session-intro">
-        <h1 className="coast-title">{activeSession.workoutKind === 'custom' ? (activeSession.customName ?? 'Custom workout') : <>Week {activeSession.week} <span className="text-accent-ink">· Day {activeSession.day}</span></>}</h1>
+        <h1 className="coast-title">{activeSession.workoutKind === 'custom' ? (activeSession.customName ?? 'Custom workout') : <>Week {activeSession.week} <span className="text-accent-ink">· {dayLabel(activeSession)}</span></>}</h1>
         <div className="coast-subtitle">
           <span>{activeSession.isEditingCompleted ? 'Editing completed history' : 'Workout in progress'}</span>
           {step && <button type="button" className="session-jump" onClick={() => navigation.select(step.exercise.slotId)}>Go to set <ArrowDown size={15} aria-hidden /></button>}
@@ -359,11 +360,11 @@ export function TodayTab({
         <Check size={32} aria-hidden className="text-ok" />
         <h1>All sets logged</h1>
         <p>Review your sets or finish to save the workout to history.</p>
-        <button type="button" className="btn-primary w-full" onClick={onCompleteWorkout} disabled={saving}>Finish workout</button>
+        <TapButton className="btn-primary w-full" onClick={onCompleteWorkout} disabled={saving}>Finish workout</TapButton>
       </section>}
       {focus && !review && requiredDone && step && <div className="card focus-optional">
         <span>Program complete · Optional sets left</span>
-        <button type="button" onClick={onCompleteWorkout} disabled={saving}>Finish workout</button>
+        <TapButton onClick={onCompleteWorkout} disabled={saving}>Finish workout</TapButton>
       </div>}
       {activeSession.exercises.map((exercise, exerciseIndex) => {
         const inputKey = `${activeSession.sessionId}:${exercise.slotId}:${exercise.exerciseId}:${exercise.loadNotation}`;
@@ -526,7 +527,7 @@ export function TodayTab({
         {last && !review && <button type="button" disabled={saving} onClick={() => undo(last.exercise, last.set)}
           title={last.exercise.exerciseName}><RotateCcw size={15} aria-hidden />Undo last set</button>}
         {extras && <button type="button" onClick={() => setAddOpen(true)}><Plus size={15} aria-hidden />Add exercise</button>}
-        {step && !requiredDone && <button type="button" disabled={saving} onClick={onCompleteWorkout}>Finish</button>}
+        {step && !requiredDone && <TapButton disabled={saving} onClick={onCompleteWorkout}>Finish</TapButton>}
       </div> : <>
       {extras && (
         <button type="button" onClick={() => setAddOpen(true)} className="btn-secondary w-full">Add exercise</button>
@@ -537,7 +538,7 @@ export function TodayTab({
       <section className="grid grid-cols-3 gap-2">
         <button onClick={onDiscardActiveWorkout} className="min-h-12 bg-surface border border-line rounded-2xl text-xs font-bold text-bad">Discard draft</button>
         <button onClick={() => setShowHelp(true)} className="min-h-12 bg-surface border border-line rounded-2xl text-xs font-bold">Notation</button>
-        <button onClick={onCompleteWorkout} className="btn-primary px-1">{activeSession.isEditingCompleted ? 'Save edits' : 'Finish'}</button>
+        <TapButton onClick={onCompleteWorkout} className="btn-primary px-1">{activeSession.isEditingCompleted ? 'Save edits' : 'Finish'}</TapButton>
       </section>
       </>}
       </div>
@@ -866,20 +867,21 @@ function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, setCount
         <p className="mt-2 text-xs font-semibold text-accent-ink">{set.suggested === 'tm' ? 'Suggested from your training max. Adjust to what you can do today.' : 'Suggested from last time. Adjust to what you can do today.'}</p>
       )}
       <div className="flex gap-2 mt-3">
-        <button disabled={!canLog || saving || blockRepeat} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</button>
-        {set.isAmrap && <button disabled={saving || blockRepeat || disabled || load === '' || (problem !== null && Number(load) < 0)} onClick={() => onLog(set.prescribedReps, Number(load), rir, true)} className="px-3 min-h-11 bg-sunk rounded-xl text-xs font-bold">Log prescribed reps, no AMRAP</button>}
+        <TapButton grow disabled={!canLog || saving || blockRepeat} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</TapButton>
+        {set.isAmrap && <TapButton disabled={saving || blockRepeat || disabled || load === '' || (problem !== null && Number(load) < 0)} onClick={() => onLog(set.prescribedReps, Number(load), rir, true)} className="px-3 min-h-11 bg-sunk rounded-xl text-xs font-bold">Log prescribed reps, no AMRAP</TapButton>}
       </div>
     </fieldset>
   );
 }
 
 function Stepper({ label, value, step, weights, onChange, large = false }: { label: string; weights?: number[]; value: number | ''; step: number; onChange: (value: number | '') => void; large?: boolean }) {
+  const inputId = React.useId();
   return (
-    <label className="text-xs uppercase font-bold text-muted min-w-0">{label}
+    <label htmlFor={inputId} className="text-xs uppercase font-bold text-muted min-w-0">{label}
  <div className={`flex mt-1 ${large ? 'min-h-16' : 'min-h-11'} bg-surface border border-line rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-accent`}>
-        <button type="button" data-haptic="step" onClick={() => onChange(stepWeight(value, -1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Decrease ${label}`}><Minus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></button>
-        <input type="number" step={weights?.length ? "any" : step} value={value} onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))} className={`w-full min-w-0 bg-transparent text-center font-mono text-ink outline-none ${large ? 'text-2xl font-black' : 'text-sm'}`} />
-        <button type="button" data-haptic="step" onClick={() => onChange(stepWeight(value, 1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Increase ${label}`}><Plus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></button>
+        <TapButton data-haptic="step" onClick={() => onChange(stepWeight(value, -1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Decrease ${label}`}><Minus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></TapButton>
+        <input id={inputId} type="number" step={weights?.length ? "any" : step} value={value} onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))} className={`w-full min-w-0 bg-transparent text-center font-mono text-ink outline-none ${large ? 'text-2xl font-black' : 'text-sm'}`} />
+        <TapButton data-haptic="step" onClick={() => onChange(stepWeight(value, 1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Increase ${label}`}><Plus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></TapButton>
       </div>
     </label>
   );

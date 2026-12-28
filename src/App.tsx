@@ -1,3 +1,4 @@
+import { SwitchTaps, TapButton } from './components/TapButton';
 import './companion.css';
 import { clearCorner } from './components/Corner';
 import type { EquipmentPreferences } from './engine/equipment';
@@ -59,7 +60,8 @@ import type { PublishItem } from './sync/community';
 import { runActivity, workoutActivity } from './engine/activity';
 import { composeBoard, snapshotFromHistory, weekKey, type PartnerSnapshot } from './engine/leaderboard';
 import { fmtCount, meetsGoal, sessionCredit, validCompleted, weekStart } from './engine/sessionValidity';
-import { catchUp, defaultSchedule, doneSlots, fromDateKey, missedCount, mondayOf, moveWorkout, nextWorkout, positionAfter, slotDate, todayKey, weekAgenda, weeksBehind, withTrainingDays, type NextWorkout, type Slot } from './engine/schedule';
+import { realignCalendar, rollMissed, rollOne } from './engine/rollover';
+import { dayLabel, markRollover, defaultSchedule, doneSlots, fromDateKey, missedCount, mondayOf, moveWorkout, nextWorkout, positionAfter, slotDate, todayKey, weekAgenda, weeksBehind, withTrainingDays, type NextWorkout, type Slot } from './engine/schedule';
 import { TrainingCalendar } from './components/TrainingCalendar';
 import { WeekStrip } from './components/WeekStrip';
 import { MoveSheet } from './components/MoveSheet';
@@ -540,7 +542,9 @@ export default function App() {
   // The calendar, "next up" and missed counts only know the cycle in progress; earlier cycles stay in History.
   const cycleId = profile ? profileCycleId(profile) : 'c1';
   const cycleHistory = useMemo(() => historyForCycle(history, cycleId), [history, cycleId]);
-  const schedule = useMemo(() => (profile ? profile.schedule ?? defaultSchedule(profile) : null), [profile]);
+  const schedule = useMemo(() => profile
+    ? rollMissed(profile.schedule ?? defaultSchedule(profile), cycleHistory, today, history)
+    : null, [profile, cycleHistory, today, history]);
   const nextSlot: NextWorkout | null = useMemo(() => {
     if (!profile || !schedule) return null;
     // Until history has loaded, trust the saved pointer so the screen never flashes Week 1.
@@ -607,9 +611,9 @@ export default function App() {
     }
     try {
       const prescription = getDayPrescription(slot.week, slot.day, profile);
-      const session = createWorkoutSession(profile, prescription, Date.now(), false, history);
+      const session = markRollover(schedule, createWorkoutSession(profile, prescription, Date.now(), false, history));
       await persistActive(session, profile);
-      showBanner(`Started Week ${slot.week}, Day ${slot.day}.`);
+      showBanner(`Started Week ${slot.week}, ${dayLabel(session)}.`);
     } catch (error) {
       showBanner((error as Error).message, true);
       setTab('program');
@@ -839,7 +843,7 @@ export default function App() {
     const plans = updatePlans(profile.lowerAccessories ?? [], change);
     let draft = current;
     if (change.action === 'save') {
-      const initial = current ?? createWorkoutSession(profile, getDayPrescription(slot.week, slot.day, profile), Date.now(), false, history);
+      const initial = current ?? markRollover(schedule, createWorkoutSession(profile, getDayPrescription(slot.week, slot.day, profile), Date.now(), false, history));
       draft = configureAccessory(initial, change.plan, history);
     } else if (change.action === 'remove' && current) {
       draft = removeExtraExercise(current, 'extra-' + change.exerciseId);
@@ -1024,7 +1028,7 @@ export default function App() {
         const posted = community.signedIn ? workoutActivity(completed, history, streak.streakWeeks) : null;
         setSummary({
           post: posted ?? undefined,
-          title: completed.workoutKind === 'custom' ? (completed.customName ?? 'Custom workout') : `Week ${completed.week} · Day ${completed.day}`,
+          title: completed.workoutKind === 'custom' ? (completed.customName ?? 'Custom workout') : `Week ${completed.week} · ${dayLabel(completed)}`,
           message: completed.encouragementMessage ?? '',
           highlights,
           streak,
@@ -1067,9 +1071,9 @@ export default function App() {
     }
     const slot = typeof week === 'number' && typeof day === 'number' ? { week, day } : nextSlot;
     if (!slot) return;
-    if (!window.confirm(`Record Week ${slot.week}, Day ${slot.day} as skipped? It will be marked done in the program.`)) return;
+    if (!window.confirm(`Record Week ${slot.week}, ${dayLabel(markRollover(schedule, slot))} as skipped? It will be marked done in the program.`)) return;
     try {
-      const skipped = makeSkippedSession(profile, getDayPrescription(slot.week, slot.day, profile));
+      const skipped = markRollover(schedule, makeSkippedSession(profile, getDayPrescription(slot.week, slot.day, profile)));
       skipped.encouragementMessage = generateSessionEncouragement({ tone: profile.tone, history, currentSession: skipped });
       await workout.transition(async () => {
         const result = await workout.write(() => dbService.completeAndAdvance(skipped, profile, positionAfter(cycleHistory, skipped), null));
@@ -1137,10 +1141,24 @@ export default function App() {
     showToast(result.message);
   };
 
+  const rollover = useMemo(() => {
+    if (!moveSlot || !schedule || !historyReady || activeSession) return null;
+    return rollOne(schedule, cycleHistory, today, moveSlot, history);
+  }, [moveSlot, schedule, historyReady, activeSession, cycleHistory, today, history]);
+
+  const handleRollover = async () => {
+    if (!profile || !rollover || !moveSlot || activeSessionRef.current || workout.saving) return;
+    const target = slotDate(rollover, moveSlot.week, moveSlot.day);
+    if (await updateProfile({ ...profile, schedule: rollover })) {
+      setMoveSlot(null);
+      showToast('Rolled over to ' + target + '.');
+    }
+  };
+
   const handleCatchUp = async () => {
     if (!profile || !schedule || !historyReady) return;
     try {
-      const updated = catchUp(schedule, cycleHistory, today, null, history);
+      const updated = realignCalendar(schedule, cycleHistory, today, null, history);
       if (!await updateProfile({ ...profile, schedule: updated })) return;
       const next = nextWorkout(updated, cycleHistory, today);
       showToast(next && mondayOf(next.date) !== mondayOf(today)
@@ -1350,6 +1368,7 @@ export default function App() {
   if (lock?.state === 'choose') return <WhoUsesPhone profiles={profiles} onPick={chooseUser} />;
 
   return (
+    <SwitchTaps.Provider value={profile?.hapticsEnabled !== false}>
     <div className="coast-app" data-logging={Boolean(activeSession) && tab === 'today'}>
       {workout.failure && <DraftSaveError failure={workout.failure} current={activeSession} onReload={workout.reload} />}
       <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={Boolean(cloudConfig && pairing.code)} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
@@ -1447,6 +1466,8 @@ export default function App() {
       {moveSlot && sheetData && (
         <MoveSheet
           item={sheetData.item}
+          rolloverDate={rollover ? slotDate(rollover, moveSlot.week, moveSlot.day) : undefined}
+          onRollOver={handleRollover}
           days={sheetData.days}
           today={today}
           hasActiveWorkout={Boolean(activeSession) || workout.saving}
@@ -1457,14 +1478,15 @@ export default function App() {
         />
       )}
     </div>
+    </SwitchTaps.Provider>
   );
 }
 
 function NavButton({ active, label, icon, onClick, badge = 0 }: { active: boolean; label: string; icon: React.ReactNode; onClick: () => void; badge?: number }) {
   return (
-    <button type="button" onClick={onClick} aria-current={active ? 'page' : undefined} aria-label={badge > 0 ? `${label}, ${badge} new` : undefined}>
+    <TapButton onClick={onClick} aria-current={active ? 'page' : undefined} aria-label={badge > 0 ? `${label}, ${badge} new` : undefined}>
       <span className="relative" aria-hidden="true">{icon}{badge > 0 && <span className="coast-count">{badge > 9 ? '9+' : badge}</span>}</span>
       {label}
-    </button>
+    </TapButton>
   );
 }

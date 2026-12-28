@@ -104,7 +104,7 @@ function Card({ item, community, me, focusSignal }: { item: FeedItem; community:
         </>
       ) : (
         <>
-          <p className="eyebrow mt-3">{s.partial ? 'Partial workout' : 'Workout'}{s.custom ? ' · Custom' : ` · Week ${s.week}, Day ${s.day}`}</p>
+          <p className="eyebrow mt-3">{s.partial ? 'Partial workout' : 'Workout'}{s.custom ? ' · Custom' : ` · Week ${s.week}, ${s.rollover ? 'Rollover' : 'Day ' + s.day}`}</p>
           <h2 className="mt-1">{s.title}</h2>
           <div className="post-stats">
             <span><b className="text-ink">{s.sets}</b> sets</span>

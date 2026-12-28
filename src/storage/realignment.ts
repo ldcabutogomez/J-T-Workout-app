@@ -93,7 +93,7 @@ export async function hasUndo(database: IDBDatabase, profile: UserProfile): Prom
 }
 
 /** Commit and read back a local copy before allowing the confirmation screen to appear. */
-export function stageRecovery(database: IDBDatabase, expected: UserProfile, history: WorkoutSession[], date: string | null, undo: boolean) {
+export function stageRecovery(database: IDBDatabase, expected: UserProfile, history: WorkoutSession[], date: string | null, undo: boolean, rollover?: boolean) {
   return transaction(database, async tx => {
     const mine = selected(await records(tx), expected.id);
     const { profile, sessions } = mine;
@@ -106,7 +106,7 @@ export function stageRecovery(database: IDBDatabase, expected: UserProfile, hist
       throw new Error('The plan or history changed since realignment. Make a new preview instead.');
     }
     const today = todayKey();
-    const plan = planRealignment(profile, sessions, date, today, previous && positionOf(previous.profile));
+    const plan = planRealignment(profile, sessions, date, today, previous && positionOf(previous.profile), rollover);
     if (same(positionOf(profile), plan.position)) throw new Error('Already aligned. No workouts or dates need to change.');
     const start = slotDate(plan.position.schedule, plan.next.week, plan.next.day);
     const preview = { profileId: profile.id, date: start, today, zone: zone(), undo, plan, token: crypto.randomUUID() };

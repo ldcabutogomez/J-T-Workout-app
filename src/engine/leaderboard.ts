@@ -2,7 +2,8 @@ import { sharedPlan, parseSharedPlan, type SharedPlan, type PartnerPlan } from '
 import type { AvatarColor, ColorTheme, UserProfile, WorkoutSession } from '../types';
 import { AVATAR_COLORS, AVATAR_THUMB_MAX_CHARS, isJpegDataUrl } from '../lib/avatar';
 import { isColorTheme, themeForProfile } from '../lib/theme';
-import { liftOf, nextWorkout, defaultSchedule, fromDateKey, isWeekCode, todayKey, weekCodes } from './schedule';
+import { rollMissed } from './rollover';
+import { liftOf, nextWorkout, defaultSchedule, fromDateKey, isWeekCode, todayKey, sharedWeek } from './schedule';
 import { countResults, deriveHighlights, streakFromCounts, volumeInUnit } from './achievements';
 import { normalizeWeight } from './jnt2Engine';
 import { levelFor } from './xp';
@@ -80,8 +81,9 @@ export interface PartnerStats {
   avatar?: { thumb?: string; color?: AvatarColor };
   theme?: ColorTheme;
   workout?: LiveWorkout;
-  today?: { week: number; day: number; lift: string };
+  today?: { week: number; day: number; lift: string; rollover?: boolean };
   weekCodes?: string[];
+  rolloverIndex?: number;
 }
 
 export interface Leaderboard {
@@ -144,9 +146,10 @@ export interface PartnerSnapshot {
   /** Present only while a workout is in progress. Stats only, never set-by-set logs. */
   workout?: LiveWorkout;
   /** The workout planned for today, or the next one coming up. */
-  today?: { week: number; day: number; lift: string };
+  today?: { week: number; day: number; lift: string; rollover?: boolean };
   /** This week, Monday first: day number plus a status letter per workout, '' for a rest day. */
   weekCodes?: string[];
+  rolloverIndex?: number;
 }
 
 export interface LiveWorkout {
@@ -267,13 +270,13 @@ export function snapshotFromHistory(
 function liveFields(profile: UserProfile, history: WorkoutSession[], now: number, active: WorkoutSession | null): Partial<PartnerSnapshot> {
   // The calendar only knows the cycle in progress; an earlier run through the program must not fill its slots.
   const cycleHistory = historyForCycle(history, profileCycleId(profile));
-  const schedule = profile.schedule ?? defaultSchedule(profile, now, cycleHistory);
   const today = todayKey(now);
+  const schedule = rollMissed(profile.schedule ?? defaultSchedule(profile, now, cycleHistory), cycleHistory, today, history);
   const out: Partial<PartnerSnapshot> = { theme: themeForProfile(profile) };
   if (profile.avatar?.thumb || profile.avatar?.color) out.avatar = { thumb: profile.avatar?.thumb, color: profile.avatar?.color };
   const next = nextWorkout(schedule, cycleHistory, today);
-  if (next) out.today = { week: next.week, day: next.day, lift: liftOf(next.week, next.day, profile).slice(0, 40) };
-  out.weekCodes = weekCodes(schedule, cycleHistory, today);
+  if (next) out.today = { week: next.week, day: next.day, ...(next.rollover ? { rollover: true } : {}), lift: liftOf(next.week, next.day, profile).slice(0, 40) };
+  Object.assign(out, sharedWeek(schedule, cycleHistory, today));
   if (active && !active.isEditingCompleted && active.status === 'active') {
     // Program sessions exclude ad-hoc extras; every exercise in a custom workout is intentional.
     const exercises = requiredExercises(active);
@@ -443,7 +446,7 @@ function parseExtras(r: Record<string, unknown>): Partial<PartnerSnapshot> {
     const week = int(t.week, 1, 12);
     const day = int(t.day, 1, 4);
     const lift = safeText(t.lift);
-    if (week !== null && day !== null && lift) out.today = { week, day, lift };
+    if (week !== null && day !== null && lift) out.today = { week, day, lift, ...(t.rollover === true ? { rollover: true } : {}) };
   }
   if (r.workout && typeof r.workout === 'object') {
     const w = r.workout as Record<string, unknown>;
@@ -471,7 +474,11 @@ function parseExtras(r: Record<string, unknown>): Partial<PartnerSnapshot> {
     const at = typeof t.at === 'number' && Number.isFinite(t.at) ? t.at : null;
     if (tauntText(t.id) !== undefined && at !== null) out.taunt = { id: t.id as number, at };
   }
-  if (Array.isArray(r.weekCodes) && r.weekCodes.length === 7 && r.weekCodes.every(isWeekCode)) out.weekCodes = r.weekCodes as string[];
+  if (Array.isArray(r.weekCodes) && r.weekCodes.length === 7 && r.weekCodes.every(isWeekCode)) {
+    out.weekCodes = r.weekCodes as string[];
+    const extra = int(r.rolloverIndex, 0, 6);
+    if (extra !== null && out.weekCodes[extra]) out.rolloverIndex = extra;
+  }
   return out;
 }
 
@@ -539,6 +546,7 @@ export function statsFromSnapshot(snapshot: PartnerSnapshot, now: number): Partn
     workout: snapshot.workout,
     today: snapshot.today,
     weekCodes: snapshot.weekCodes,
+    rolloverIndex: snapshot.rolloverIndex,
   };
 }
 

@@ -23,7 +23,7 @@ export function useDialog<T extends HTMLElement = HTMLDivElement>({ onClose, act
     const node = ref.current;
     if (!active || !node) return;
     const previous = document.activeElement as HTMLElement | null;
-    const focusables = () => Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.hasAttribute('disabled'));
+    const focusables = () => Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.hasAttribute('disabled') && el.getAttribute('tabindex') !== '-1');
 
     // Everything outside the dialog becomes inert, except live regions marked data-keep-active.
     const inerted: HTMLElement[] = [];

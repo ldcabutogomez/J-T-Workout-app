@@ -1,3 +1,4 @@
+import { positionLabel } from '../engine/schedule';
 import { Brand } from './Brand';
 import type { UserProfile } from '../types';
 import { THEMES, themeForProfile } from '../lib/theme';
@@ -26,7 +27,7 @@ export function WhoUsesPhone({ profiles, onPick }: { profiles: UserProfile[]; on
               <Avatar profile={profile} size={56} decorative />
               <span className="min-w-0">
                 <span className="block font-display text-2xl font-black text-ink">{profile.name}</span>
-                <span className="block text-xs text-muted">Week {profile.currentWeek} · Day {profile.currentDay}</span>
+                <span className="block text-xs text-muted">{positionLabel(profile)}</span>
               </span>
             </button>
           );

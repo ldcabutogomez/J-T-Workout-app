@@ -38,7 +38,8 @@ function planTotals(day: DayPrescription) {
   };
 }
 
-export function SessionOutlook({ prescription, profile, onOpenProgram }: {
+export function SessionOutlook({ prescription, profile, rollover, onOpenProgram }: {
+  rollover?: boolean;
   prescription: DayPrescription;
   profile: UserProfile;
   onOpenProgram?: () => void;
@@ -70,7 +71,7 @@ export function SessionOutlook({ prescription, profile, onOpenProgram }: {
         ))}
       </div>
       <div className="today-split today-key">
-        <small>Day {dayNumber} over 12 weeks · dot marks week {week}</small>
+        <small>{rollover ? 'This lift' : 'Day ' + dayNumber} over 12 weeks · dot marks week {week}</small>
         <a href="#workbook-prescription">View sets <ArrowDown /></a>
       </div>
     </section>

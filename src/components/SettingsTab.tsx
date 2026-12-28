@@ -1,3 +1,4 @@
+import { TapButton } from './TapButton';
 import type { EquipmentPreferences } from '../engine/equipment';
 import { EquipmentSettings } from './EquipmentSettings';
 import { Personalization } from './Personalization';
@@ -7,12 +8,12 @@ import type { EncouragementTone, Gender, UserProfile, WeightUnit, WorkoutSession
 import { exerciseNameFor } from '../program/swapOptions';
 import { convertProfileUnit } from '../engine/jnt2Engine';
 import { Check, Download, Upload } from 'lucide-react';
-import { canVibrate, feedback, haptic } from '../lib/feedback';
+import { canVibrate, feedback, haptic, supportsSwitchTap } from '../lib/feedback';
 import { AVATAR_COLORS, defaultAvatarColor, fileToAvatar } from '../lib/avatar';
 import { COLOR_THEMES, THEMES, themeForProfile } from '../lib/theme';
 import { wakeLockSupported } from '../lib/wakeLock';
 import { FLAIRS, PERK_UNLOCKS, TAUNT_LEVEL, THEME_UNLOCK_LEVEL, flairUnlocked, themeUnlocked } from '../lib/perks';
-import { WEEKDAY_LABELS, defaultSchedule, normalizeDays, withTrainingDays } from '../engine/schedule';
+import { positionLabel, WEEKDAY_LABELS, defaultSchedule, normalizeDays, withTrainingDays } from '../engine/schedule';
 import { Avatar, AVATAR_TILE } from './Avatar';
 
 interface SettingsTabProps {
@@ -47,6 +48,7 @@ interface SettingsTabProps {
 export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileId, activeSession, onSwitchUser, onAddProfile, onStartNewCycle, recovery, onUpdateProfile, onExportBackup, onImportBackup, level = 1, extra, backupInfo }: SettingsTabProps) {
   const profile = profiles.find((item) => item.id === activeProfileId) ?? profiles[0];
   const inputRef = useRef<HTMLInputElement>(null);
+  const [tapCount, setTapCount] = useState(0);
   const [importing, setImporting] = useState(false);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   if (!profile) return null;
@@ -114,6 +116,10 @@ export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileI
           <section className="card space-y-3">
             <h2>Training days</h2>
             <TrainingDays profile={profile} onUpdateProfile={onUpdateProfile} />
+            {profile.schedule && <Toggle label="Automatic rollover"
+              hint="Each Monday, add a missed workout to a free day. Keep the four normal days. Further misses carry forward one per week."
+              checked={profile.schedule.autoRollover === true}
+              onChange={autoRollover => onUpdateProfile({ ...profile, schedule: { ...profile.schedule!, autoRollover } })} />}
             {recovery}
             {onStartNewCycle && <button type="button" onClick={() => { if (window.confirm(profile.cycleCompleted ? 'Start the next cycle?' : 'Start a new cycle now? The current one is closed where it stands. Nothing is deleted.')) onStartNewCycle(); }} className="btn-secondary w-full">Start a new cycle</button>}
           </section>
@@ -176,7 +182,7 @@ export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileI
               <Avatar profile={profile} size={44} decorative />
               <div className="min-w-0">
                 <p className="text-lg font-semibold break-words">{profile.name}'s phone</p>
-                <p className="text-xs text-muted">Week {profile.currentWeek} · Day {profile.currentDay} · {profile.unit}{profile.cycleCompleted ? ' · complete' : ''}</p>
+                <p className="text-xs text-muted">{positionLabel(profile)} · {profile.unit}{profile.cycleCompleted ? ' · complete' : ''}</p>
               </div>
             </div>
             <p className="text-xs text-muted">Switch profiles before lending your phone. Each lifter keeps their own workouts and theme.</p>
@@ -205,7 +211,9 @@ export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileI
 
           <section className="card space-y-3">
             <h2>Feedback &amp; rewards</h2>
-            <Toggle label="Vibration" hint={canVibrate() ? 'Buzz on set logged, PRs, and rest end. On iPhone (iOS 17.4+) this is a light tick, and only when you tap something.' : 'Not supported on this device or browser.'} checked={profile.hapticsEnabled ?? true} onChange={(hapticsEnabled) => { onUpdateProfile({ ...profile, hapticsEnabled }); if (hapticsEnabled) window.setTimeout(() => haptic('pr'), 50); }} />
+            <Toggle label="Vibration" hint={supportsSwitchTap()
+              ? 'A light tap on supported iPhones when you press Log set, +/− or a tab. This confirms your tap only. Use Sounds for rest alerts.'
+              : canVibrate() ? 'Vibrate on set saves, records and rest alerts.' : 'Unavailable in this browser.'} checked={profile.hapticsEnabled ?? true} onChange={(hapticsEnabled) => { onUpdateProfile({ ...profile, hapticsEnabled }); if (hapticsEnabled) window.setTimeout(() => haptic('pr'), 50); }} />
             <Toggle label="Sounds" hint="Short chimes for PRs, finishing, and rest end." checked={profile.soundEnabled ?? true} onChange={(soundEnabled) => { onUpdateProfile({ ...profile, soundEnabled }); if (soundEnabled) window.setTimeout(() => feedback('badge'), 50); }} />
             {wakeLockSupported() && <Toggle label="Keep screen on during workouts" hint="Stops the phone from locking between sets. Turns itself off when you finish." checked={profile.keepScreenOn ?? true} onChange={(keepScreenOn) => onUpdateProfile({ ...profile, keepScreenOn })} />}
             <Toggle label="Large gym mode" hint="Bigger numbers and buttons when logging a set, easier to read and tap mid-lift." checked={profile.largeGymMode ?? false} onChange={(largeGymMode) => onUpdateProfile({ ...profile, largeGymMode })} />
@@ -213,10 +221,16 @@ export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileI
             <Toggle label="Auto-advance in Full view" hint="Scroll to the next set after logging. Focus mode always advances." checked={profile.autoAdvanceFull ?? false} onChange={autoAdvanceFull => onUpdateProfile({ ...profile, autoAdvanceFull })} />
             <Toggle label="Auto-start rest timer" hint="Start a tier-based countdown after each logged set." checked={profile.autoStartRest ?? false} onChange={(autoStartRest) => onUpdateProfile({ ...profile, autoStartRest })} />
             <div>
+              {supportsSwitchTap() && <div className="mb-3 space-y-1">
+                <TapButton className="btn-secondary w-full" disabled={profile.hapticsEnabled === false}
+                  onClick={() => setTapCount(n => n + 1)}>Test iPhone tap</TapButton>
+                <p role="status" className="text-xs text-muted">{profile.hapticsEnabled === false
+                  ? 'Turn on Vibration to test.' : tapCount ? 'Taps received · ' + tapCount + '. Only you can tell if the phone ticked.' : 'Tap to try a single tick without logging a set.'}</p>
+              </div>}
               <p className="text-sm font-medium text-muted mb-1">Preview</p>
               <div className="grid grid-cols-4 gap-2">
                 {([['setLogged', 'Set'], ['pr', 'PR'], ['finish', 'Finish'], ['timerEnd', 'Rest end']] as const).map(([kind, label]) => (
-                  <button key={kind} onClick={() => feedback(kind)} className="min-h-11 bg-sunk border border-line rounded-xl text-xs font-bold active:scale-[0.98] transition">{label}</button>
+                  <TapButton key={kind} onClick={() => feedback(kind)} className="min-h-11 bg-sunk border border-line rounded-xl text-xs font-bold active:scale-[0.98] transition">{label}</TapButton>
                 ))}
               </div>
             </div>

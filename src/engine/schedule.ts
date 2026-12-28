@@ -48,6 +48,20 @@ export function parseSlotKey(key: string): { week: number; day: number } | null 
 
 export interface Slot { week: number; day: number }
 
+/** A rollover is the same workbook slot, with a different calendar label. */
+export function markRollover<T extends Slot>(schedule: ProfileSchedule | null | undefined, slot: T): T & { rollover?: boolean } {
+  return schedule?.rollovers?.includes(slotKey(slot.week, slot.day)) ? { ...slot, rollover: true } : slot;
+}
+
+export function positionLabel(profile: UserProfile) {
+  const slot = markRollover(profile.schedule, { week: profile.currentWeek, day: profile.currentDay });
+  return 'Week ' + slot.week + ' · ' + dayLabel(slot);
+}
+
+export function dayLabel(slot: { day: number; rollover?: boolean }) {
+  return slot.rollover ? 'Rollover' : 'Day ' + slot.day;
+}
+
 /** All 48 workouts in program order. */
 export const ALL_SLOTS: Slot[] = Array.from({ length: 12 }, (_, w) =>
   Array.from({ length: 4 }, (_, d) => ({ week: w + 1, day: d + 1 })),
@@ -58,7 +72,7 @@ export const ALL_SLOTS: Slot[] = Array.from({ length: 12 }, (_, w) =>
 export type DoneStatus = 'completed' | 'partial' | 'skipped';
 const RANK: Record<DoneStatus, number> = { completed: 3, partial: 2, skipped: 1 };
 
-export interface DoneInfo { status: DoneStatus; date: DateKey; credit: number; lift?: string }
+export interface DoneInfo { rollover?: boolean; status: DoneStatus; date: DateKey; credit: number; lift?: string }
 
 /** Slots with a finished, partial or skipped session (demo sessions never count). The best status wins. */
 export function doneSlots(history: WorkoutSession[]): Map<SlotKey, DoneInfo> {
@@ -71,7 +85,7 @@ export function doneSlots(history: WorkoutSession[]): Map<SlotKey, DoneInfo> {
     const status = session.status as DoneStatus;
     const prior = done.get(key);
     if (prior && RANK[prior.status] >= RANK[status]) continue;
-    done.set(key, { status, date: todayKey(session.completedTime ?? session.startTime), credit: sessionCredit(session), lift: session.exercises.find(exercise => !exercise.isExtra)?.exerciseName ?? session.prescriptionSnapshot?.exercises[0]?.exerciseName });
+    done.set(key, { ...(session.rollover === true ? { rollover: true } : {}), status, date: todayKey(session.completedTime ?? session.startTime), credit: sessionCredit(session), lift: session.exercises.find(exercise => !exercise.isExtra)?.exerciseName ?? session.prescriptionSnapshot?.exercises[0]?.exerciseName });
   }
   return done;
 }
@@ -148,6 +162,7 @@ export interface AgendaItem {
   lift: string;
   group: 'legs' | 'upper';
   status: AgendaStatus;
+  rollover?: boolean;
   /** Share of a session this counts for (partial workouts). */
   credit?: number;
   date: DateKey;
@@ -195,7 +210,12 @@ export function rangeAgenda(schedule: ProfileSchedule, history: WorkoutSession[]
   for (const slot of ALL_SLOTS) {
     const info = done.get(slotKey(slot.week, slot.day));
     const date = info ? info.date : slotDate(schedule, slot.week, slot.day);
-    byDate.get(date)?.items.push(itemFor(slot, date, today, done, profile));
+    const row = byDate.get(date);
+    if (row) {
+      const item = itemFor(slot, date, today, done, profile);
+      if (info?.rollover || schedule.rollovers?.includes(item.key)) item.rollover = true;
+      row.items.push(item);
+    }
   }
   return days;
 }
@@ -267,7 +287,7 @@ export function moveWorkout(
     !(other.week === slot.week && other.day === slot.day)
     && !done.has(slotKey(other.week, other.day))
     && slotDate(schedule, other.week, other.day) === target);
-  const label = `Day ${slot.day}`;
+  const label = dayLabel(markRollover(schedule, slot));
   if (!occupant) {
     return { ok: true, schedule: withDate(schedule, slot.week, slot.day, target), message: `Moved ${label} to ${weekdayName(target)}.` };
   }
@@ -275,7 +295,7 @@ export function moveWorkout(
     return { ok: false, reason: `Swapping would put Day ${occupant.day} on a day that has passed. Pick a free day instead.` };
   }
   const swapped = withDate(withDate(schedule, slot.week, slot.day, target), occupant.week, occupant.day, from);
-  return { ok: true, schedule: swapped, swappedWith: occupant, message: `Swapped ${label} with Day ${occupant.day}.` };
+  return { ok: true, schedule: swapped, swappedWith: occupant, message: `Swapped ${label} with ${dayLabel(markRollover(schedule, occupant))}.` };
 }
 
 /** The unfinished workouts whose date is before the start of this calendar week. */
@@ -376,20 +396,28 @@ const STATUS_CODE: Record<AgendaStatus, string> = { completed: 'c', partial: 'p'
  * plus a status letter (c completed, p partial, s skipped, m missed, t today, u upcoming), '' for a rest day.
  */
 export function weekCodes(schedule: ProfileSchedule, history: WorkoutSession[], today: DateKey): string[] {
-  return weekAgenda(schedule, history, mondayOf(today), today).map((day) => day.items.map((item) => `${item.day}${STATUS_CODE[item.status]}`).join(''));
+  return sharedWeek(schedule, history, today).weekCodes;
+}
+
+/** Keep the seven legacy codes readable by older phones. Mark the extra day separately. */
+export function sharedWeek(schedule: ProfileSchedule, history: WorkoutSession[], today: DateKey) {
+  const days = weekAgenda(schedule, history, mondayOf(today), today);
+  const rolloverIndex = days.findIndex(day => day.items.some(item => item.rollover));
+  const weekCodes = days.map(day => day.items.map(item => `${item.day}${STATUS_CODE[item.status]}`).join(''));
+  return { weekCodes, ...(rolloverIndex >= 0 ? { rolloverIndex } : {}) };
 }
 
 export const isWeekCode = (value: unknown): value is string => typeof value === 'string' && /^(?:[1-4][cpsmtu]){0,8}$/.test(value);
 
 export type NextReason = 'today' | 'upcoming' | 'missed';
-export interface NextWorkout extends Slot { date: DateKey; reason: NextReason }
+export interface NextWorkout extends Slot { rollover?: boolean; date: DateKey; reason: NextReason }
 
 /** Today's unfinished workout, else the next one coming up, else the earliest missed one. */
 export function nextWorkout(schedule: ProfileSchedule, history: WorkoutSession[], today: DateKey): NextWorkout | null {
   const done = doneSlots(history);
   const pending = ALL_SLOTS
     .filter((slot) => !done.has(slotKey(slot.week, slot.day)))
-    .map((slot) => ({ ...slot, date: slotDate(schedule, slot.week, slot.day) }));
+    .map((slot) => ({ ...markRollover(schedule, slot), date: slotDate(schedule, slot.week, slot.day) }));
   if (!pending.length) return null;
   const byDate = (a: { date: DateKey }, b: { date: DateKey }) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   const todays = pending.filter((slot) => slot.date === today).sort(byDate)[0];
@@ -407,7 +435,11 @@ export function missedCount(schedule: ProfileSchedule, history: WorkoutSession[]
 
 export function isValidSchedule(value: unknown): value is ProfileSchedule {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const { anchor, days, moves } = value as Record<string, unknown>;
+  const { anchor, days, moves, autoRollover, rollovers } = value as Record<string, unknown>;
+  if (autoRollover !== undefined && typeof autoRollover !== 'boolean') return false;
+  if (rollovers !== undefined && (!Array.isArray(rollovers) || rollovers.length > 48 ||
+    new Set(rollovers).size !== rollovers.length ||
+    !rollovers.every(key => typeof key === 'string' && /^W([1-9]|1[0-2])D[1-4]$/.test(key)))) return false;
   if (!isDateKey(anchor) || fromDateKey(anchor).getDay() !== 1) return false;
   if (!Array.isArray(days) || days.length !== 4) return false;
   if (!days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) || new Set(days).size !== 4) return false;

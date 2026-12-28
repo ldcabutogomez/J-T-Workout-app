@@ -176,14 +176,14 @@ function PartnerLive({ stats }: { stats: PartnerStats }) {
           Lifting now · {live.done} of {live.total} sets
         </p>
       )}
-      {!live && stats.today && <p className="text-xs text-ink-2">Next: Day {stats.today.day} · {stats.today.lift}</p>}
+      {!live && stats.today && <p className="text-xs text-ink-2">Next · {stats.today.rollover ? 'Rollover' : 'Day ' + stats.today.day} · {stats.today.lift}</p>}
       {stats.weekCodes && (
         <ol className="flex justify-between gap-0.5" aria-label="This week">
           {stats.weekCodes.map((code, index) => (
             <li key={index} className="flex flex-1 flex-col items-center gap-0.5">
               <span className="text-xs text-muted">{WEEKDAY_LETTERS[index]}</span>
               {code === '' ? <span className="h-4 w-1.5 rounded-full bg-line" aria-hidden /> : (code.match(/[1-4][cpsmtu]/g) ?? []).map((part) => (
-                <span key={part} className={`rounded px-1 text-xs font-bold leading-4 ${STATUS_STYLE[part[1]]}`}>D{part[0]}</span>
+                <span key={part} className={`rounded px-1 text-xs font-bold leading-4 ${STATUS_STYLE[part[1]]}`}>{stats.rolloverIndex === index ? <span aria-label="Rollover">+</span> : 'D' + part[0]}</span>
               ))}
             </li>
           ))}
@@ -247,7 +247,7 @@ export function TogetherTab({ board, youId, pairing, profiles, youLevel = 1, onT
                   <PartnerLive stats={s} />
                   <div className="mt-3 flex flex-wrap justify-between gap-1 border-t border-line pt-3 text-xs text-muted">
                     <p>{s.sessionsCompleted + s.partialSessions} session{s.sessionsCompleted + s.partialSessions === 1 ? '' : 's'}{s.partialSessions > 0 ? ` (${s.partialSessions} partial)` : ''}</p>
-                    <p>Wk {s.currentWeek} · Day {s.currentDay}</p>
+                    <p>Wk {s.today?.week ?? s.currentWeek} · {s.today?.rollover ? 'Rollover' : 'Day ' + (s.today?.day ?? s.currentDay)}</p>
                   </div>
                   {s.syncedAt !== undefined && <p className="text-xs text-muted mt-1">Synced {ago(s.syncedAt)}</p>}
                   {!isYou && onTaunt && <TauntButton level={youLevel} onTaunt={onTaunt} />}

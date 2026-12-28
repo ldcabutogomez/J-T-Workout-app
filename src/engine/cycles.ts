@@ -60,6 +60,7 @@ export function buildNextCycleProfile(profile: UserProfile, history: WorkoutSess
     trainingMaxes: { ...options.trainingMaxes },
     schedule: withTrainingDays(planFromToday(1, [], options.startDate, options.trainingDays), options.trainingDays),
   };
+  if (profile.schedule?.autoRollover !== undefined && next.schedule) next.schedule.autoRollover = profile.schedule.autoRollover;
   delete next.cycleCompleted;
   delete next.block2ConfirmedTMs;
   delete next.block2ConfirmedAt;

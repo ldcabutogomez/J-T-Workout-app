@@ -1,5 +1,5 @@
 import { useDialog } from '../lib/useDialog';
-import { weekAgenda, weekdayName, type AgendaItem, type DateKey } from '../engine/schedule';
+import { dayLabel, weekAgenda, weekdayName, type AgendaItem, type DateKey } from '../engine/schedule';
 
 interface MoveSheetProps {
   item: AgendaItem;
@@ -8,6 +8,8 @@ interface MoveSheetProps {
   today: DateKey;
   hasActiveWorkout: boolean;
   onChoose: (date: DateKey) => void;
+  rolloverDate?: string;
+  onRollOver?: () => void;
   onStart: () => void;
   onSkip: () => void;
   onClose: () => void;
@@ -16,7 +18,7 @@ interface MoveSheetProps {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** The keyboard- and screen-reader-friendly way to reschedule: pick a day instead of dragging. */
-export function MoveSheet({ item, days, today, hasActiveWorkout, onChoose, onStart, onSkip, onClose }: MoveSheetProps) {
+export function MoveSheet({ item, days, today, hasActiveWorkout, onChoose, rolloverDate, onRollOver, onStart, onSkip, onClose }: MoveSheetProps) {
   const dialogRef = useDialog({ onClose });
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -28,7 +30,7 @@ export function MoveSheet({ item, days, today, hasActiveWorkout, onChoose, onSta
         aria-label="Move workout"
         className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-line bg-surface p-5 pb-[calc(2rem+env(safe-area-inset-bottom))]"
       >
-        <h2 className="text-xl font-black">Day {item.day} · {item.lift}</h2>
+        <h2 className="text-xl font-black">{dayLabel(item)} · {item.lift}</h2>
         <p className="mt-0.5 text-sm text-muted">Week {item.week}. Currently {weekdayName(item.date)}. Choose a day this week.</p>
 
         <div role="radiogroup" aria-label="Day" className="mt-4 space-y-2">
@@ -37,7 +39,7 @@ export function MoveSheet({ item, days, today, hasActiveWorkout, onChoose, onSta
             const finishedThere = other && (other.status === 'completed' || other.status === 'partial' || other.status === 'skipped');
             const disabled = day.date < today || Boolean(finishedThere);
             const checked = day.date === item.date;
-            const detail = checked ? 'Current day' : finishedThere ? 'Already finished' : other ? `Swap with Day ${other.day} · ${other.lift}` : day.date < today ? 'Passed' : 'Free';
+            const detail = checked ? 'Current day' : finishedThere ? 'Already finished' : other ? `Swap with ${dayLabel(other)} · ${other.lift}` : day.date < today ? 'Passed' : 'Free';
             const [, month, date] = day.date.split('-').map(Number);
             return (
               <button
@@ -57,6 +59,8 @@ export function MoveSheet({ item, days, today, hasActiveWorkout, onChoose, onSta
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2">
+          {rolloverDate && onRollOver && <button type="button" disabled={hasActiveWorkout} onClick={onRollOver}
+            className="btn-secondary col-span-2">Roll over to {weekdayName(rolloverDate)} · {rolloverDate}</button>}
           <button type="button" onClick={onStart} disabled={hasActiveWorkout} className="btn-primary col-span-2">Start now</button>
           {hasActiveWorkout && <p className="col-span-2 text-xs text-muted">Finish or discard your current workout before starting or skipping another.</p>}
           <button type="button" onClick={onSkip} disabled={hasActiveWorkout} className="btn-secondary disabled:opacity-50">Skip workout</button>

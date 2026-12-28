@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronRight, ChevronUp, Dumbbell, Footprints } from 'lucide-react';
 import type { ProfileSchedule, RunSession, UserProfile, WorkoutSession } from '../types';
 import {
+  dayLabel,
   addDays,
   addMonths,
   fromDateKey,
@@ -73,7 +74,8 @@ export function TrainingCalendar({ schedule, profile, history, runs, today, onMo
     <div className="training-calendar">
       {behind > 0 && (
         <div className="alert-warn text-sm">
-          <p><strong>You're {behind === 1 ? 'a week' : `${behind} weeks`} behind.</strong> Resume on your next available training day. This replaces one-time moves for unfinished workouts.</p>
+          <p><strong>You're {behind === 1 ? 'a week' : `${behind} weeks`} behind.</strong> Resume on your next available training day. This replaces one-time moves for unfinished workouts.
+            {schedule.autoRollover === undefined && ' This also turns on weekly rollover for missed workouts.'}</p>
           <button type="button" onClick={() => { onCatchUp(); setMonth(monthStartOf(today)); setSelectedDate(today); }} className="mt-2 min-h-11 rounded-xl bg-accent px-3 text-xs font-black text-on-accent">Move plan to this week</button>
         </div>
       )}
@@ -105,7 +107,7 @@ export function TrainingCalendar({ schedule, profile, history, runs, today, onMo
                 <article key={item.key} className="agenda-row">
                   <span className="agenda-icon"><Dumbbell size={19} aria-hidden /></span>
                   <div className="min-w-0 flex-1">
-                    <h3>Day {item.day} · {item.lift}</h3>
+                    <h3>{dayLabel(item)} · {item.lift}</h3>
                     <p>Program week {item.week} · <span className={statusClass(item)}>{STATUS_TEXT[item.status]}</span></p>
                   </div>
                   {!finished(item) && <button type="button" onClick={() => onOpenMove({ week: item.week, day: item.day })} className="agenda-action">Manage<ChevronRight size={16} aria-hidden /></button>}
@@ -153,7 +155,7 @@ export function TrainingCalendar({ schedule, profile, history, runs, today, onMo
                 <span className="agenda-icon"><Dumbbell size={18} aria-hidden /></span>
                 <span className="min-w-0 flex-1">
                   <strong>{item.lift}</strong>
-                  <span className="block">{fromDateKey(item.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · W{item.week} D{item.day}</span>
+                  <span className="block">{fromDateKey(item.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · W{item.week} {item.rollover ? '· Rollover' : 'D' + item.day}</span>
                 </span>
                 <ChevronRight size={16} aria-hidden />
               </button>

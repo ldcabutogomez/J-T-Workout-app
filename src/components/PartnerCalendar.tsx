@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Award, CalendarPlus, Heart } from 'lucide-react';
 import type { UserProfile, WorkoutSession } from '../types';
 import type { PartnerSnapshot } from '../engine/leaderboard';
-import { addDays, defaultSchedule, fromDateKey, mondayOf, monthStartOf, todayKey, weekCodes, WEEKDAY_LABELS } from '../engine/schedule';
+import { rollMissed } from '../engine/rollover';
+import { addDays, defaultSchedule, fromDateKey, mondayOf, monthStartOf, todayKey, sharedWeek, WEEKDAY_LABELS } from '../engine/schedule';
 import { historyForCycle, profileCycleId } from '../engine/cycles';
 import { normalizeWeight } from '../engine/jnt2Engine';
 import { TrainingTogether } from './TrainingTogether';
@@ -22,11 +23,11 @@ interface CalendarProps {
 const shortDate = (time: number) => new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const labels: Record<string, string> = { c: 'Done', p: 'Partial', s: 'Skipped', t: 'Today', m: 'Missed', u: 'Planned' };
 
-function calendarDay(date: string, codes?: string, shared?: SharedPlan) {
+function calendarDay(date: string, codes?: string, shared?: SharedPlan, rollover = false) {
   const month = [shared?.current, shared?.previous].find(item => item?.month === monthStartOf(date));
   const trained = month?.days.includes(Number(date.slice(-2)));
   const slot = shared?.proposedAt && todayKey(shared.proposedAt) === date ? shared.proposedAt : undefined;
-  const parts = (codes?.match(/[1-4][cpsmtu]/g) ?? []).map(part => 'D' + part[0] + ' · ' + labels[part[1]]);
+  const parts = (codes?.match(/[1-4][cpsmtu]/g) ?? []).map(part => (rollover ? 'Rollover' : 'D' + part[0]) + ' · ' + labels[part[1]]);
   if (trained && !codes?.includes('c')) parts.push('Trained');
   if (slot) parts.push(new Date(slot).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }));
   return <td className={trained || codes?.includes('c') ? 'text-ok' : 'text-ink-2'}>
@@ -74,7 +75,8 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
   const monday = mondayOf(today);
   const mine = useMemo(() => sharedPlan(profile, history, Date.now(), plan ?? {}), [profile, history, today, plan]);
   const cycle = historyForCycle(history.filter(row => row.profileId === profile.id && !row.isDemo), profileCycleId(profile));
-  const codes = weekCodes(profile.schedule ?? defaultSchedule(profile, now, cycle), cycle, today);
+  const schedule = rollMissed(profile.schedule ?? defaultSchedule(profile, now, cycle), cycle, today, history.filter(s => s.profileId === profile.id));
+  const { weekCodes: codes, rolloverIndex } = sharedWeek(schedule, cycle, today);
   const other = code ? partner?.pair : undefined;
   const otherCodes = partner && mondayOf(todayKey(partner.updatedAt)) === monday ? partner.weekCodes : undefined;
   const otherName = partner?.name || 'Partner';
@@ -136,8 +138,8 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
                 {name} {Number(date.slice(-2))}<CalendarPlus aria-hidden size={14} />
               </button>}
             </th>
-            {calendarDay(date, codes[index], mine)}
-            {calendarDay(date, otherCodes?.[index], other)}
+            {calendarDay(date, codes[index], mine, index === rolloverIndex)}
+            {calendarDay(date, otherCodes?.[index], other, index === partner?.rolloverIndex)}
           </tr>;
         })}</tbody>
       </table>

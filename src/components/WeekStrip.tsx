@@ -38,7 +38,7 @@ export function WeekStrip({ schedule, profile, history, today, onOpen }: { sched
             {day.items.length === 0 && <span className="today-date-entry">–<span>Open</span></span>}
             {day.items.map(item => (
               <span key={item.key} className="today-date-entry" data-status={item.status}>
-                D{item.day}
+                {item.rollover ? <span aria-label="Rollover">Extra</span> : 'D' + item.day}
                 <span>{statusLabels[item.status]}</span>
               </span>
             ))}

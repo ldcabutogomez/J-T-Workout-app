@@ -1,7 +1,8 @@
 import type { ProfileSchedule, UserProfile, WorkoutSession } from '../types';
+import { realignCalendar } from './rollover';
 import { historyForCycle, profileCycleId } from './cycles';
 import {
-  ALL_SLOTS, catchUp, doneSlots, firstUndone, isValidSchedule, slotDate, slotKey, todayKey, type Slot,
+  ALL_SLOTS, doneSlots, firstUndone, isValidSchedule, slotDate, slotKey, todayKey, type Slot,
 } from './schedule';
 
 export type Position = Pick<UserProfile, 'currentWeek' | 'currentDay' | 'cycleCompleted'> & { schedule: ProfileSchedule };
@@ -33,12 +34,12 @@ export function applyPosition(profile: UserProfile, position: Position): UserPro
 }
 
 /**
- * A null start fills the next available training weekdays, irrespective of the
- * program day number. An explicit start pins the first workout to that date.
+ * Rebuild the regular training week and reserve any rollover separately.
+ * An explicit start pins the first workout to that date.
  * Only the unfinished part of this cycle is ever re-dated.
  */
 export function planRealignment(
-  profile: UserProfile, history: WorkoutSession[], date: string | null = null, today = todayKey(), undo?: Position,
+  profile: UserProfile, history: WorkoutSession[], date: string | null = null, today = todayKey(), undo?: Position, rollover?: boolean,
 ): Realignment {
   const current = positionOf(profile);
   const { schedule } = current;
@@ -54,12 +55,13 @@ export function planRealignment(
   const position: Position = undo ?? { ...current, currentWeek: next.week, currentDay: next.day };
   if (!undo) {
     if (position.cycleCompleted) position.cycleCompleted = false;
-    position.schedule = catchUp(schedule, mine, today, date, all);
+    position.schedule = realignCalendar(schedule, mine, today, date, all, rollover);
   }
 
   const changes = pending.map(slot => ({
     slot, from: slotDate(schedule, slot.week, slot.day), to: slotDate(position.schedule, slot.week, slot.day),
   })).filter(change => change.from !== change.to);
-  if (!changes.length && !undo) position.schedule = schedule;
+  if (!changes.length && !undo && schedule.autoRollover === position.schedule.autoRollover &&
+      JSON.stringify(schedule.rollovers) === JSON.stringify(position.schedule.rollovers)) position.schedule = schedule;
   return { next, position, changes, recorded, remaining: pending.length };
 }

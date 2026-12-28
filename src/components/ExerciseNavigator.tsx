@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { dayLabel } from '../engine/schedule';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, CornerDownLeft, X } from 'lucide-react';
 import { useDialog } from '../lib/useDialog';
@@ -46,7 +47,7 @@ export function ExerciseNavigator({ session, currentSlotId, onSelect, onClose, o
       <div ref={dialog} className="exercise-nav" role="dialog" aria-modal="true" aria-label="Exercise navigator" tabIndex={-1}>
         <header>
           <div className="min-w-0">
-            <p className="eyebrow truncate">{custom ? session.customName || 'Custom workout' : `Week ${session.week} · Day ${session.day}`}</p>
+            <p className="eyebrow truncate">{custom ? session.customName || 'Custom workout' : `Week ${session.week} · ${dayLabel(session)}`}</p>
             <h2 className="text-2xl">Exercises</h2>
           </div>
           <button type="button" className="exercise-nav-icon" aria-label="Close exercise navigator" onClick={onClose}><X size={19} /></button>

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, GripVertical } from 'lucide-react';
 import type { ProfileSchedule, UserProfile, WorkoutSession } from '../types';
-import { addDays, fromDateKey, mondayOf, slotDate, weekAgenda, weeksBehind, type AgendaItem, type DateKey, type Slot } from '../engine/schedule';
+import { dayLabel as workoutLabel, addDays, fromDateKey, mondayOf, slotDate, weekAgenda, weeksBehind, type AgendaItem, type DateKey, type Slot } from '../engine/schedule';
 import { fmtCount } from '../engine/sessionValidity';
 import { useDragMove } from '../lib/useDragMove';
 
@@ -47,7 +47,7 @@ export function WeekCalendar({ schedule, profile, history, today, onMove, onOpen
   const days = useMemo(() => weekAgenda(schedule, history, monday, today, profile), [schedule, history, monday, today, profile]);
   const behind = weeksBehind(schedule, history, today);
   const items = days.flatMap((day) => day.items);
-  const programWeeks = [...new Set(items.map((item) => item.week))];
+  const programWeeks = [...new Set(items.map(item => item.week))].sort((a, b) => a - b);
 
   const find = (key: string) => items.find((item) => item.key === key);
   const { drag, bind } = useDragMove({
@@ -88,6 +88,9 @@ export function WeekCalendar({ schedule, profile, history, today, onMove, onOpen
         </div>
       )}
 
+      {items.some(item => item.rollover) && (
+        <p className="mt-2 text-sm font-semibold text-accent-ink">{items.filter(item => !item.rollover && item.status !== 'skipped').length} regular + {items.filter(item => item.rollover).length} rollover</p>
+      )}
       <p className="mt-3 text-xs text-muted">Press and hold a workout, then drag it to another day this week. Or tap Move.</p>
 
       <ol className="mt-2 space-y-2" aria-label="Week schedule">
@@ -129,8 +132,9 @@ export function WeekCalendar({ schedule, profile, history, today, onMove, onOpen
                     >
                       {!finished && <GripVertical className="h-4 w-4 shrink-0 text-muted" aria-hidden />}
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-ink">Day {item.day} · {item.lift}</p>
+                        <p className="text-sm font-bold text-ink">{workoutLabel(item)} · {item.lift}</p>
                         <p className="text-xs text-muted">
+                          {item.rollover && <span className="font-bold text-accent-ink">Week {item.week} · </span>}
                           <span>{item.group === 'legs' ? 'Legs' : 'Upper'}</span>
                           <span aria-hidden> · </span>
                           <span className={`font-semibold ${statusClass(item)}`}>
@@ -143,7 +147,7 @@ export function WeekCalendar({ schedule, profile, history, today, onMove, onOpen
                         <button
                           type="button"
                           onClick={() => onOpenMove({ week: item.week, day: item.day })}
-                          aria-label={`Move Week ${item.week} Day ${item.day}`}
+                          aria-label={item.rollover ? `Move rollover · ${item.lift} · Week ${item.week}` : `Move Week ${item.week} Day ${item.day}`}
                           className="min-h-11 shrink-0 rounded-xl bg-sunk px-3 text-xs font-bold text-ink"
                         >
                           Move

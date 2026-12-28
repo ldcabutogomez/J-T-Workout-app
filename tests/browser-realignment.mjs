@@ -97,17 +97,17 @@ const seed = data => page.addInitScript(recordsByStore => {
   req.onsuccess = () => req.result.close();
 }, data);
 
-// Reproduce two gaps at the year boundary. Fixture A completed W6D1 and W6D2
+// Reproduce two gaps at the year boundary. Fixture A completed W6D1, W6D2 and W7D1
 // before W5D4. Fixture B has three workouts behind them and a far-future anchor.
 async function checkFourTrainingDays() {
   const days = [0, 1, 3, 4];
   const a = { ...mine, currentWeek: 6, currentDay: 3,
-    schedule: { anchor: '2026-11-30', days, moves: { W5D4: '2026-12-28', W6D3: '2026-12-31', W6D4: '2027-01-01', W7D1: '2027-01-18' } } };
+    schedule: { anchor: '2026-11-30', days, moves: { W5D4: '2026-12-28', W6D3: '2026-12-29', W6D4: '2026-12-31', W7D2: '2027-01-01' } } };
   const b = { ...other, currentWeek: 1, currentDay: 4,
     schedule: { anchor: '2027-02-01', days, moves: { W1D4: '2026-12-28' } } };
   const logged = (lifter, indices) => indices.map((index, i) =>
     completeSession(lifter, Math.floor(index / 4) + 1, index % 4 + 1, Date.parse('2026-11-01T17:00Z') + i * 2 * 86400000));
-  const sessions = [...logged(a, [...Array.from({ length: 19 }, (_, i) => i), 20, 21]), ...logged(b, [0, 1, 2])];
+  const sessions = [...logged(a, [...Array.from({ length: 19 }, (_, i) => i), 20, 21, 24]), ...logged(b, [0, 1, 2])];
   context = await launch('four-days', '2026-12-28T16:00:00Z');
   page = context.pages()[0];
   page.on('dialog', d => d.accept());
@@ -120,7 +120,7 @@ async function checkFourTrainingDays() {
   await context.setOffline(true);
   const original = await read();
   const expected = structuredClone(original);
-  const dates = ['2026-12-28', '2026-12-29', '2026-12-31', '2027-01-01'];
+  const dates = ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01'];
   const changeOwner = async name => {
     await tap('Switch who uses this phone');
     await page.getByRole('button', { name: new RegExp(name) }).tap();
@@ -134,6 +134,15 @@ async function checkFourTrainingDays() {
     await week.waitFor();
     const visible = await week.locator('[data-slot]').evaluateAll(items =>
       items.map(item => [item.closest('[data-date]').dataset.date, item.dataset.slot]));
+    if (label === 'four-days-0' || label === 'four-days-1') {
+      const extra = week.locator('[data-slot]').nth(2);
+      assert.match(await extra.innerText(), /Rollover · Military Press/);
+      assert.doesNotMatch(await extra.innerText(), /Day 4|D4/);
+      assert.match(await week.locator('[data-slot]').nth(4).innerText(), /Day 4 · Military Press/);
+      await extra.getByRole('button', { name: /Move rollover/ }).tap();
+      await page.getByRole('heading', { name: 'Rollover · Military Press' }).waitFor();
+      await tap('Close');
+    }
     await week.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await diagnostic(label);
     await tap('Settings');
@@ -141,32 +150,39 @@ async function checkFourTrainingDays() {
   };
 
   for (const [index, slots] of [
-    [0, [[5, 4], [6, 3], [6, 4], [7, 1]]],
-    [1, [[1, 4], [2, 1], [2, 2], [2, 3]]],
+    [0, [[8, 1], [7, 2], [5, 4], [6, 3], [6, 4]]],
+    [1, [[2, 1], [2, 2], [1, 4], [2, 3], [2, 4]]],
   ]) {
     if (index === 1) await changeOwner(b.name);
     await button('Realign Training Schedule').waitFor();
     const baseline = await visibleWeek('four-days-before-' + index);
     assert.deepEqual(baseline, index === 0
-      ? [[dates[0], 'W5D4'], [dates[2], 'W6D3'], [dates[3], 'W6D4']]
+      ? [[dates[0], 'W5D4'], [dates[1], 'W6D3'], [dates[3], 'W6D4'], [dates[4], 'W7D2']]
       : [[dates[0], 'W1D4']]);
     await preview(); // No date selection. Use the default four-day realignment.
     await page.getByText('Proposed date · 2026-12-28').waitFor();
+    await page.getByText(/4 regular.*1 rollover.*2 leg days/).waitFor();
     const upcoming = page.getByRole('list', { name: 'Upcoming workouts' });
-    assert.deepEqual(await upcoming.locator('li span').allTextContents().then(rows => rows.map(row => row.split(' · ')[0])),
-      slots.map(([week, day]) => 'W' + week + ' D' + day));
+    const labels = await upcoming.locator('li span').allTextContents();
+    assert.deepEqual(labels.map(row => row.split(' · ')[0]),
+      slots.map(([week, day], i) => i === 2 ? 'Rollover' : 'W' + week + ' D' + day));
+    assert.equal(labels[2], 'Rollover · W' + slots[2][0] + ' · Military Press');
+    assert.equal(labels[4], 'W' + slots[4][0] + ' D4 · Military Press');
     await diagnostic('four-day-preview-' + index);
     assert.deepEqual(await read(), expected, 'no changes before confirmation');
     await tap('Confirm realignment');
     await page.getByText(/Schedule saved and verified/).waitFor();
     const updated = await read();
     const { schedule } = updated.profiles[index];
+    assert.equal(schedule.autoRollover, true);
+    assert.deepEqual(schedule.rollovers, ['W' + slots[2][0] + 'D4']);
     assert.deepEqual(schedule.days, days);
     assert.deepEqual(slots.map(([week, day]) => slotDate(schedule, week, day)), dates);
-    Object.assign(expected.profiles[index], { currentWeek: slots[0][0], currentDay: 4, schedule });
+    Object.assign(expected.profiles[index], { currentWeek: slots[2][0], currentDay: 4, schedule });
     assert.deepEqual(updated, expected, 'only the selected lifter’s position and schedule can change');
     await page.reload();
-    await page.getByText('Week ' + slots[0][0] + ' of 12 · Day 4 of 4', { exact: true }).waitFor();
+    await page.getByText('Week ' + slots[0][0] + ' of 12 · Day 1 of 4', { exact: true }).waitFor();
+    await page.getByText(/5 planned/).waitFor();
     const visible = await visibleWeek('four-days-' + index);
     assert.deepEqual(visible, slots.map(([w, d], i) => [dates[i], 'W' + w + 'D' + d]));
   }
@@ -180,7 +196,50 @@ async function checkFourTrainingDays() {
     expected.profiles[index] = original.profiles[index];
     assert.deepEqual(await read(), expected);
   }
-  console.log('PASS default offline realignment fills Mon/Tue/Thu/Fri for both profiles across New Year, with exact history, weights and independent undo');
+  console.log('PASS original 4 days including both legs plus rollover for each lifter, verified history, weights and independent undo');
+  // Test an opt-in on a legacy schedule and an explicit move before next Monday.
+  await preview();
+  await tap('Confirm realignment');
+  await page.getByText(/Schedule saved and verified/).waitFor();
+  const approved = await read();
+  await context.clock.setFixedTime(new Date('2026-12-29T16:00:00Z'));
+  await page.reload();
+  await button('Start workout').waitFor();
+  await tap('Program');
+  await tap('Edit week schedule');
+  await tap('Move Week 8 Day 1');
+  await tap('Roll over to Wednesday · 2027-01-06');
+  await page.getByText('Rolled over to 2027-01-06.').waitFor();
+  const manual = await read();
+  assert.equal(manual.profiles[0].schedule.moves.W8D1, '2027-01-06');
+  assert.deepEqual(manual.sessions, approved.sessions);
+  await context.clock.setFixedTime(new Date('2027-01-04T16:00:00Z'));
+  await page.reload();
+  await button('Start workout').waitFor();
+  assert.deepEqual(await visibleWeek('rollover-week-2'), [
+    ['2027-01-04','W9D1'], ['2027-01-05','W8D2'], ['2027-01-06','W8D1'],
+    ['2027-01-07','W7D3'], ['2027-01-08','W7D4'],
+  ]);
+  await context.clock.setFixedTime(new Date('2027-01-11T16:00:00Z'));
+  await page.reload();
+  await button('Start workout').waitFor();
+  const carried = await visibleWeek('rollover-week-3');
+  assert.deepEqual(carried[2], ['2027-01-13','W7D2']);
+  assert.equal(carried.length, 5);
+  assert.deepEqual(await read(), manual, 'automatic rollover projects the calendar without rewriting saved rows');
+  console.log('PASS manual and automatic rollover across Monday boundaries with the original four days intact');
+  await context.clock.setFixedTime(new Date('2027-01-13T16:00:00Z'));
+  await page.reload();
+  await page.getByText('Week 7 of 12 · Rollover', { exact: true }).waitFor();
+  await page.getByText('Rollover · Bench Press', { exact: true }).waitFor();
+  await tap('Start workout');
+  await page.getByRole('heading', { name: 'Week 7 · Rollover' }).waitFor();
+  const active = (await read()).activeSessions.find(s => s.profileId === a.id);
+  assert.ok(active.rollover);
+  assert.deepEqual([active.week, active.day], [7, 2]);
+  await page.reload();
+  await page.getByRole('heading', { name: 'Week 7 · Rollover' }).waitFor();
+  console.log('PASS rollover labels omit day numbers through preview, calendar, Move, Today, start and reload with original workbook slot preserved');
 }
 
 try {

@@ -10,7 +10,7 @@ export const WRAP_MAX = 200;
 
 /** What a feed card shows. Stats and a short wrap-up only: never notes, set logs or loads. */
 export type ActivitySummary =
-  | { kind: 'workout'; title: string; week: number; day: number; sets: number; volumeLb: number; minutes: number | null; prs: string[]; partial: boolean; custom?: boolean; muscles?: MuscleIntensityMap; wrap?: string }
+  | { kind: 'workout'; title: string; week: number; day: number; sets: number; volumeLb: number; minutes: number | null; prs: string[]; partial: boolean; custom?: boolean; rollover?: boolean; muscles?: MuscleIntensityMap; wrap?: string }
   | { kind: 'run'; title: string; distance: string; duration: string; pace: string; effort?: number; wrap?: string };
 
 const MAX_MINUTES = 240;
@@ -47,7 +47,7 @@ export function workoutActivity(session: WorkoutSession, history: WorkoutSession
   const summary: Extract<ActivitySummary, { kind: 'workout' }> = {
     kind: 'workout',
     title: session.workoutKind === 'custom' ? (session.customName ?? 'Custom workout') : (programExercises(session)[0]?.exerciseName ?? `Day ${session.day}`),
-    week: session.week, day: session.day, sets,
+    week: session.week, day: session.day, sets, ...(session.rollover ? { rollover: true } : {}),
     volumeLb: derived ? Math.round(volumeInUnit(session, 'lb')) : 0,
     minutes: minutes !== null && minutes <= MAX_MINUTES ? minutes : null,
     prs, partial: session.isPartial, ...(session.workoutKind === 'custom' ? { custom: true } : {}),
@@ -94,7 +94,7 @@ export function parseActivitySummary(raw: unknown): ActivitySummary | null {
     if (week === null || day === null || sets === null || volumeLb === null) return null;
     const prs = Array.isArray(r.prs) ? r.prs.map(str).filter((x): x is string => x !== null).slice(0, 3) : [];
     const muscles = parseMuscleIntensities(r.muscles);
-    return { kind: 'workout', title, week, day, sets, volumeLb, minutes: num(r.minutes), prs, partial: r.partial === true, ...(r.custom === true ? { custom: true } : {}), ...(muscles ? { muscles } : {}), ...wrap };
+    return { kind: 'workout', title, week, day, sets, volumeLb, minutes: num(r.minutes), prs, partial: r.partial === true, ...(r.rollover === true ? { rollover: true } : {}), ...(r.custom === true ? { custom: true } : {}), ...(muscles ? { muscles } : {}), ...wrap };
   }
   return null;
 }
