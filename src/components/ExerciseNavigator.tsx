@@ -9,13 +9,14 @@ import '../navigator.css';
 interface NavigatorProps {
   session: WorkoutSession;
   currentSlotId?: string;
+  waiting?: string[];
   onSelect: (slotId: string) => void;
   onClose: () => void;
   onReorder: (slotId: string, targetSlotId: string) => void;
   busy: boolean;
 }
 
-export function ExerciseNavigator({ session, currentSlotId, onSelect, onClose, onReorder, busy }: NavigatorProps) {
+export function ExerciseNavigator({ session, currentSlotId, waiting = [], onSelect, onClose, onReorder, busy }: NavigatorProps) {
   const dialog = useDialog({ onClose });
   const list = useRef<HTMLOListElement>(null);
   const move = useRef<{ slotId: string; from: number; direction: number } | null>(null);
@@ -60,7 +61,8 @@ export function ExerciseNavigator({ session, currentSlotId, onSelect, onClose, o
             const active = slotId === current?.slotId;
             const kind = custom ? 'Custom' : exercise.isExtra ? 'Optional' : exercise.tier;
             const count = sets.length ? `${done} of ${sets.length} ${sets.length === 1 ? 'set' : 'sets'}` : exercise.status === 'rest' ? 'Rest' : 'No sets';
-            const status = exercise.manualLoadDecisionPending ? 'Choose back-off load' : active ? 'Current' : complete ? 'Complete' : '';
+            const queued = waiting.includes(slotId);
+            const status = queued ? 'Machine busy' : exercise.manualLoadDecisionPending ? 'Choose back-off load' : active ? 'Current' : complete ? 'Complete' : '';
             return (
               <li key={slotId} data-active={active}>
                 <button type="button" className="exercise-nav-jump" aria-current={active ? 'step' : undefined}
@@ -72,7 +74,7 @@ export function ExerciseNavigator({ session, currentSlotId, onSelect, onClose, o
                   <span className="min-w-0">
                     <strong className="block">{exerciseName}</strong>
                     <span className="block text-xs text-muted">{kind} · {count}
-                      {status && <span className={exercise.manualLoadDecisionPending ? 'text-warn' : active ? 'text-accent-ink' : 'text-ok'}> · {status}</span>}
+                      {status && <span className={queued || exercise.manualLoadDecisionPending ? 'text-warn' : active ? 'text-accent-ink' : 'text-ok'}> · {status}</span>}
                     </span>
                   </span>
                 </button>

@@ -139,3 +139,30 @@
   .session-view[data-focus="true"] .set-inputs label:last-child { grid-column: auto; display: block; }
   .session-view[data-focus="true"] .set-inputs label select { width: 52px; }
 }
+
+.set-shortcuts:not(:empty), .waiting-exercises {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: .78rem;
+  line-height: 1.25;
+}
+.set-shortcuts:not(:empty) { margin-top: 8px; }
+.set-shortcut, .waiting-exercises button {
+  min-height: 44px;
+  color: var(--color-accent-ink);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.set-shortcut {
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--color-sunk);
+  font-size: .78rem;
+}
+.waiting-exercises { justify-content: space-between; gap: 0 10px; color: var(--color-muted); }
+.set-shortcut:disabled, .waiting-exercises button:disabled { opacity: .6; }
+@media (max-width: 359px) {
+  .set-shortcut { padding-inline: 6px; font-size: .75rem; }
+}

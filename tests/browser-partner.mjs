@@ -28,6 +28,8 @@ let registered;
 let activity;
 let refuse = false;
 const sends = [];
+const posts = [];
+let refusePost = false;
 const uploads = [];
 const errors = [];
 const engine = process.env.JNT2_WEBKIT === '1' ? webkit : chromium;
@@ -81,6 +83,12 @@ try {
         sends.push(body);
         return reply({ ok: true, sent: 1, status: 'accepted' });
       }
+    }
+    if (path === 'activities' && method === 'POST') {
+      if (url.searchParams.get('on_conflict') !== 'user_id,source_id') errors.push('Non-idempotent post');
+      posts.push(body);
+      if (refusePost) return route.fulfill({ status: 503, json: { error: 'try again later' } });
+      return route.fulfill({ status: 201, body: '' });
     }
     if (path === 'community_push') {
       if (method === 'GET') return reply(activity ? [activity] : []);
@@ -242,6 +250,12 @@ try {
   await go('Today');
   await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }));
   await go('Finish workout');
+  const receipt = page.getByRole('region', { name: 'Workout receipt' });
+  await receipt.getByText('Workout saved on this device').waitFor();
+  await receipt.getByText('Pending', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Post to Activity').isChecked(), false);
+  await page.getByLabel('Post to Activity').check();
+  await receipt.getByText('Will post on Done').waitFor();
   await page.getByLabel('Post to Activity').uncheck();
   await go('Done');
   assert.equal(sends.length, 1);
@@ -253,6 +267,8 @@ try {
   });
   await wait(() => sends.length === 2);
   await page.waitForFunction(() => !localStorage.getItem('jnt2_workout_alerts'));
+  await receipt.getByText('Accepted by push service').waitFor();
+  await receipt.getByText('Private', { exact: true }).waitFor();
   assert.equal(sends[1].action, 'notify');
   assert.ok(/^workout-/.test(sends[1].eventId));
   assert.doesNotMatch(JSON.stringify(sends[1]), /private|exercises|summary|sessionId/);
@@ -262,6 +278,141 @@ try {
   assert.equal(sends.length, 2);
   assert.deepEqual(errors, []);
   console.log('PASS private workout, one queued alert after reconnect, no feed post or resend on reload');
+
+  await go('Today');
+  const logRun = async (share) => {
+    await go('Log a run');
+    await page.getByPlaceholder('3.10').fill('3.10');
+    await page.getByPlaceholder('Minutes').fill('25');
+    await page.getByPlaceholder('Route, weather, how it felt…').fill('PRIVATE_RUNNING_NOTES');
+    assert.equal(await page.getByLabel('Post to Activity').isChecked(), false);
+    if (share) {
+      await page.getByLabel('Post to Activity').check();
+      await page.getByLabel('Wrap-up').fill('Approved summary');
+    }
+    await go('Save run');
+    // The button changes to “Saving…” before IndexedDB commits. Only the
+    // dialog closing confirms that the run and its sharing decision are saved.
+    await page.getByRole('dialog', { name: 'Log a run' }).waitFor({ state: 'hidden' });
+  };
+  await logRun(false);
+  await page.reload();
+  await go('Activity');
+  const review = page.getByRole('dialog', { name: 'Review history' });
+  await go('Review and share history');
+  await review.getByText(/Kept private/).first().waitFor();
+  assert.equal(await review.getByText(/Kept private/).count(), 2);
+  assert.equal(await review.getByRole('checkbox', { checked: true }).count(), 0);
+  assert.ok(await control('Share selected (0)').isDisabled());
+  assert.doesNotMatch(await review.innerText(), /PRIVATE_RUNNING_NOTES/);
+  assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await go('Cancel');
+  assert.equal(posts.length, 0);
+  await go('Review and share history');
+  await review.getByRole('checkbox', { name: /sets/ }).check();
+  refusePost = true;
+  await go('Share selected (1)');
+  await page.getByText(/Post failed/).waitFor();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].length, 1);
+  assert.equal(posts[0][0].source_id, 'w:' + draft.sessionId);
+  assert.equal(posts[0][0].user_id, 'local-user');
+  assert.doesNotMatch(JSON.stringify(posts), /PRIVATE_RUNNING_NOTES|exercises|accessToken|refreshToken/);
+  await page.reload();
+  await go('Activity');
+  await wait(() => posts.length === 2);
+  await page.getByText(/Post failed/).waitFor();
+  refusePost = false;
+  await go('Retry now');
+  await control('Retry now').waitFor({ state: 'hidden' });
+  assert.equal(posts.length, 3);
+  assert.deepEqual(posts[0], posts[1]);
+  assert.deepEqual(posts[0], posts[2]);
+  await go('Review and share history');
+  await review.getByText(/Shared from this phone/).waitFor();
+  assert.equal(await review.getByText(/Kept private/).count(), 1);
+  assert.equal(await review.getByRole('checkbox', { checked: true }).count(), 0);
+  await go('Cancel');
+  console.log('PASS private workout and run, selective history review, failed post, durable reload and idempotent retry');
+
+  await go('Today');
+  await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false, configurable: true }));
+  await logRun(true);
+  await go('Activity');
+  await control('Cancel post').waitFor();
+  assert.equal(posts.length, 3);
+  await page.evaluate(() => {
+    delete navigator.onLine;
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await control('Cancel post').waitFor({ state: 'hidden' });
+  assert.equal(posts.length, 4);
+  assert.equal(posts[3].length, 1);
+  assert.equal(posts[3][0].kind, 'run');
+  assert.equal(posts[3][0].summary.wrap, 'Approved summary');
+  assert.doesNotMatch(JSON.stringify(posts), /PRIVATE_RUNNING_NOTES/);
+  await go('Review and share history');
+  await review.getByText('Approved summary').waitFor();
+  await go('Cancel');
+  await page.reload();
+  await go('Activity');
+  await control('Review and share history').waitFor();
+  assert.equal(posts.length, 4);
+  assert.equal(sends.length, 2);
+  assert.deepEqual(errors, []);
+  console.log('PASS offline run, double reconnect, private note exclusion and retained custom caption');
+
+  const second = { ...completeSession(lifter, 1, 2, when - 600_000), status: 'active', completedTime: undefined };
+  await page.evaluate(row => new Promise((resolve, reject) => {
+    const open = indexedDB.open('JackedAndTan2_LocalDB');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('activeSessions', 'readwrite');
+      tx.objectStore('activeSessions').put(row);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = reject;
+    };
+    open.onerror = reject;
+  }), second);
+  await page.reload();
+  await go('Finish workout');
+  await page.getByLabel('Post to Activity').check();
+  await page.getByLabel(/Wrap-up/).fill('Only my recap');
+  await receipt.getByText('Accepted by push service').waitFor();
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('jnt2_activity_delivery_')) {
+        Storage.prototype.setItem = write;
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      }
+      return write.call(this, key, value);
+    };
+  });
+  await go('Done');
+  await page.getByText(/Workout saved. Could not queue/).waitFor();
+  assert.equal(posts.length, 4);
+  assert.equal(await page.getByLabel(/Wrap-up/).inputValue(), 'Only my recap');
+  refusePost = true;
+  await go('Done');
+  await receipt.getByText('Failed · will retry').waitFor();
+  await receipt.getByText('Workout saved on this device').waitFor();
+  assert.equal(posts.length, 5);
+  assert.equal(posts[4][0].summary.wrap, 'Only my recap');
+  refusePost = false;
+  await go('Retry Activity post');
+  await receipt.getByText('Posted', { exact: true }).waitFor();
+  assert.deepEqual(posts[4], posts[5]);
+  assert.equal(sends.length, 3);
+  await go('Dismiss receipt');
+  await receipt.waitFor({ state: 'hidden' });
+  await go('Activity');
+  await go('Review and share history');
+  await review.getByText('Only my recap').waitFor();
+  assert.equal(await review.getByRole('checkbox', { checked: true }).count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS local save, storage refusal, retained caption, independent Activity failure and one-tap receipt retry');
 } finally {
   await browser?.close();
   if (server) await new Promise(resolve => server.httpServer.close(resolve));

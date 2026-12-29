@@ -1,4 +1,5 @@
-import { removePair, rotatePair } from './supersets';
+import { workoutElapsedMs } from '../lib/workoutTimer';
+import { pairedWith, removePair, rotatePair } from './supersets';
 import { type AccessoryPlan, EQUIPMENT, validAccessoryPlans } from '../program/lowerAccessories';
 import { stampFor } from './cycles';
 import type {
@@ -261,6 +262,11 @@ export function logSet(
   set.completed = true;
   set.suggested = undefined;
   set.timestamp = now;
+  if (!next.isEditingCompleted) {
+    set.activeElapsedMs = workoutElapsedMs(next, now);
+    const partner = pairedWith(next, slotId);
+    if (partner) set.restPartnerSlotId = partner;
+  }
   set.amrapDeclined = amrapDeclined || undefined;
   set.userLoadOverride = priorLoad !== null && Math.abs(priorLoad - load) > 1e-9 ? true : set.userLoadOverride;
 
@@ -338,6 +344,8 @@ export function undoSet(
   set.completed = false;
   set.actualReps = null;
   set.timestamp = undefined;
+  delete set.activeElapsedMs;
+  delete set.restPartnerSlotId;
   set.amrapDeclined = undefined;
   if (set.type === 'rm_target' || set.type === 'test') {
     set.load = null;

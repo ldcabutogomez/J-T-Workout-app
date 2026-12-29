@@ -7,6 +7,24 @@ type Recipient = { config: CloudConfig; code: string; deviceId: string; profileI
 type Event = { eventId: string; kind: 'trained' | 'pr' | 'badge'; detail?: string; at: number };
 type Queue = { code: string; deviceId: string; profileId: string; events: Event[] };
 
+// Only the most recent completion has a visible receipt. The queue, not
+// this view, owns retries across reloads.
+type AlertStatus = 'pending' | 'accepted' | 'disabled' | 'limited' | 'failed';
+let latest: { id: string; status: AlertStatus } | undefined;
+const listeners = new Set<() => void>();
+export function watchAlert(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+export function alertStatus(id: string) {
+  return latest?.id === id ? latest.status : undefined;
+}
+function update(event: Event, status: AlertStatus) {
+  if (latest?.id !== event.eventId) return;
+  latest.status = status;
+  listeners.forEach(listener => listener());
+}
+
 function pending(owner: Recipient): Event[] {
   try {
     const q: Queue = JSON.parse(localStorage.getItem(KEY) ?? 'null');
@@ -37,7 +55,10 @@ async function attempt(owner: Recipient, event: Event, fetchImpl: typeof fetch) 
       action: 'notify', code: owner.code, device: owner.deviceId, eventId: event.eventId,
       kind: event.kind, detail: event.detail,
     }, fetchImpl);
-    return ['accepted', 'duplicate', 'disabled', 'limited'].includes(result.status ?? '');
+    if (result.status === 'accepted' || result.status === 'duplicate') update(event, 'accepted');
+    else if (result.status === 'disabled' || result.status === 'limited') update(event, result.status);
+    else return false;
+    return true;
   } catch { return false; }
 }
 
@@ -65,6 +86,8 @@ export function queueWorkoutAlert(owner: Recipient, session: WorkoutSession, was
   const eventId = 'workout-' + session.startTime.toString(36);
   const event: Event = { eventId, at: Date.now(), kind: pr ? 'pr' : badge ? 'badge' : 'trained', detail: (pr || badge)?.slice(0, 40) };
   const previous = pending(owner).filter(item => item.eventId !== eventId);
+  latest = { id: eventId, status: 'pending' };
   if (store(owner, [...previous, event])) void flushWorkoutAlerts(owner, fetchImpl);
-  else void attempt(owner, event, fetchImpl);
+  else void attempt(owner, event, fetchImpl).then(sent => { if (!sent) update(event, 'failed'); });
+  return { id: eventId, expires: event.at + 3_600_000 };
 }

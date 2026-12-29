@@ -1,3 +1,4 @@
+import { cleanRestPreferences } from '../engine/smartRest';
 import { cleanEquipment } from '../engine/equipment';
 import { cleanTraining } from '../engine/training';
 import { cleanWallpaper, cleanDashboardOrder } from '../lib/personalization';
@@ -16,9 +17,10 @@ import type { BackupExportData, UserProfile } from '../types';
  *   9: local gym, display, training preferences and optional superset pairings.
  *  10: optional rollover preference, calendar slots and workout labels.
  *  11: optional rest time and exercise selection on a paused workout.
+ *  12: optional exercise rest preferences, active set times and superset rest pairing.
  * Add a step to `migrateBackup` / `sanitizeProfile` whenever the shape changes, never edit an old one.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 export const BACKUP_APP = 'GZCL_Jacked_And_Tan_2_Partner_Engine';
 /** Oldest backup version this build can still read. */
 export const OLDEST_BACKUP_VERSION = 2;
@@ -46,6 +48,7 @@ const OPTIONAL_PROFILE_FIELDS: Record<string, Clean> = {
   hapticsEnabled: bool,
   soundEnabled: bool,
   autoStartRest: bool,
+  restSecondsByExercise: cleanRestPreferences,
   keepScreenOn: bool,
   largeGymMode: bool,
   workoutView: value => value === 'focus' || value === 'full' ? value : undefined,
@@ -169,6 +172,7 @@ export function migrateBackup(raw: unknown): BackupMigration {
   // No automatic changes to dates or preferences on import.
   if (value.version === 9) value = { ...value, version: 10 };
   if (value.version === 10) value = { ...value, version: 11 };
+  if (value.version === 11) value = { ...value, version: 12 };
   if (Array.isArray(value.profiles)) {
     value = { ...value, profiles: value.profiles.map((p) => sanitizeProfile(p)) };
   }

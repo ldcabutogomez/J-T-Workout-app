@@ -120,6 +120,8 @@ export interface UserProfile {
   hapticsEnabled?: boolean;
   soundEnabled?: boolean;
   autoStartRest?: boolean;
+  /** Preferred rest in seconds, keyed by movement across workouts for this profile. */
+  restSecondsByExercise?: Record<string, number>;
   /** Keep the screen on during a workout. On unless set to false. */
   keepScreenOn?: boolean;
   /** Bigger numbers and tap targets for a set, for reading across a gym. */
@@ -241,6 +243,10 @@ export interface LoggedSet {
   completed: boolean;
   userLoadOverride?: boolean;
   timestamp?: number;
+  /** Active workout time at logging, excluding all pauses. */
+  activeElapsedMs?: number;
+  /** Only sets logged as part of this pair count toward its rest rounds. */
+  restPartnerSlotId?: string;
   /** Set while `load` is an app suggestion the lifter has not yet confirmed. */
   suggested?: 'tm' | 'history';
   /** Custom workout semantics. Drop stages sharing an id belong to one drop-set group. */
@@ -369,7 +375,7 @@ export interface RunSession {
 }
 
 export interface BackupExportData {
-  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
   timestamp: number;
   profiles: UserProfile[];
   sessions: WorkoutSession[];

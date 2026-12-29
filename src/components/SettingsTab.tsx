@@ -219,7 +219,7 @@ export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileI
             <Toggle label="Large gym mode" hint="Bigger numbers and buttons when logging a set, easier to read and tap mid-lift." checked={profile.largeGymMode ?? false} onChange={(largeGymMode) => onUpdateProfile({ ...profile, largeGymMode })} />
             <Toggle label="Focus mode" hint="Show one set at a time and advance after it saves. Switch views anytime in a workout." checked={profile.workoutView === 'focus'} onChange={focus => onUpdateProfile({ ...profile, workoutView: focus ? 'focus' : 'full' })} />
             <Toggle label="Auto-advance in Full view" hint="Scroll to the next set after logging. Focus mode always advances." checked={profile.autoAdvanceFull ?? false} onChange={autoAdvanceFull => onUpdateProfile({ ...profile, autoAdvanceFull })} />
-            <Toggle label="Auto-start rest timer" hint="Start a tier-based countdown after each logged set." checked={profile.autoStartRest ?? false} onChange={(autoStartRest) => onUpdateProfile({ ...profile, autoStartRest })} />
+            <Toggle label="Auto-start rest timer" hint="Set seconds per exercise in the rest timer. Supersets rest after both moves." checked={profile.autoStartRest ?? false} onChange={(autoStartRest) => onUpdateProfile({ ...profile, autoStartRest })} />
             <div>
               {supportsSwitchTap() && <div className="mb-3 space-y-1">
                 <TapButton className="btn-secondary w-full" disabled={profile.hapticsEnabled === false}

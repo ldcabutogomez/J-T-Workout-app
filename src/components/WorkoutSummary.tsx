@@ -1,3 +1,4 @@
+import { CompletionReceipt, type Receipt } from './CompletionReceipt';
 import { useEffect, useRef, useState } from 'react';
 import type { EncouragementTone, SessionResult, WeightUnit } from '../types';
 import { countResults, summaryHeadline, type BadgeDefinition, type StreakInfo, type WorkoutHighlights } from '../engine/achievements';
@@ -16,6 +17,7 @@ import { clampWrap, WRAP_MAX, workoutActivity } from '../engine/activity';
 type ActivityPost = NonNullable<ReturnType<typeof workoutActivity>>;
 
 export interface WorkoutSummaryData {
+  receipt: Receipt;
   /** Set when signed in to Activity: the post this workout would make, with its auto-written wrap-up. */
   post?: ActivityPost;
   title: string;
@@ -110,16 +112,17 @@ function resultCard(result: SessionResult) {
   );
 }
 
-export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onDone: (post?: ActivityPost) => void }) {
+export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onDone: (post?: ActivityPost) => boolean }) {
   const { highlights, streak, newBadges, unit, tone, celebrate, celebration } = data;
-  const [share, setShare] = useState(true);
+  const [share, setShare] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [wrap, setWrap] = useState(data.post?.summary.wrap ?? '');
   const finish = () => {
     if (!data.post || !share) return onDone();
     const text = clampWrap(wrap);
-    onDone({ ...data.post, summary: { ...data.post.summary, wrap: text || undefined } });
+    setFailed(!onDone({ ...data.post, summary: { ...data.post.summary, wrap: text || undefined } }));
   };
-  const dialogRef = useDialog({ onClose: finish });
+  const dialogRef = useDialog({ onClose: () => onDone() });
   const volume = useCountUp(highlights.totalVolume);
   const sets = useCountUp(highlights.setsCompleted, 600);
   // Partial workouts still count toward PRs and volume, so their results are shown (just not celebrated).
@@ -159,6 +162,8 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
           <Stat label="Sets" value={String(sets)} />
           <Stat label="Active time" value={formatDuration(highlights.durationMs)} />
         </section>
+
+        <CompletionReceipt receipt={data.receipt} shareOnDone={share} />
 
         {highlights.accessories && (
           <section className="card p-4 space-y-2">
@@ -257,6 +262,7 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
             )}
           </section>
         )}
+        {failed && share && <p className="text-sm text-bad" role="alert">Workout saved. Could not queue the post. Check your account and device storage, or uncheck sharing to finish privately.</p>}
         <button onClick={finish} className="mt-auto min-h-14 w-full rounded-2xl bg-accent font-black uppercase tracking-wider text-on-accent transition active:scale-[0.98]">Done</button>
       </div>
     </div>

@@ -2,15 +2,28 @@ import { TapButton } from './TapButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Timer, X } from 'lucide-react';
+import { MAX_REST, MIN_REST, defaultRestSeconds, validRestSeconds } from '../engine/smartRest';
+import { pairedWith } from '../engine/supersets';
+import type { UserProfile, WorkoutSession } from '../types';
 import { feedback } from '../lib/feedback';
 import { useDialog } from '../lib/useDialog';
 
 export interface RestRequest {
   id: number;
+  /** Zero ends an automatic rest without signaling that its countdown finished. */
   seconds: number;
 }
 
+interface Preferences {
+  profile: UserProfile;
+  session: WorkoutSession;
+  slotId?: string;
+  saving: boolean;
+  onSave: (exerciseId: string, seconds?: number) => Promise<boolean>;
+}
+
 interface RestTimerProps {
+  preferences?: Preferences;
   remainingRef?: React.Ref<() => number>;
   /** Undefined while running. A paused workout may have zero rest remaining. */
   frozenMs?: number;
@@ -26,15 +39,77 @@ interface RestTimerProps {
   profileId?: string;
 }
 
+const formatTime = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+
+function ExerciseRest({ profile, session, slotId, saving, onSave, onStart }: Preferences & { onStart: (seconds: number) => void }) {
+  const [selection, setSelection] = useState(slotId);
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState(false);
+  const options = session.exercises.filter(ex => ex.sets.length);
+  const exercise = options.find(ex => ex.slotId === selection)
+    ?? options.find(ex => ex.sets.some(set => !set.completed)) ?? options[0];
+  if (!exercise) return null;
+  const preference = profile.restSecondsByExercise?.[exercise.exerciseId];
+  const saved = validRestSeconds(preference) ? preference : undefined;
+  const seconds = saved ?? defaultRestSeconds(exercise.tier);
+  const paired = pairedWith(session, exercise.slotId);
+  const save = async (seconds?: number) => {
+    const success = await onSave(exercise.exerciseId, seconds);
+    setError(!success);
+    if (success) setDraft(undefined);
+  };
+  const button = 'min-h-11 rounded-xl px-2 font-bold border border-line bg-sunk disabled:opacity-50';
+
+  return (
+    <section className="mt-3 pt-3 border-t border-line text-xs space-y-2" aria-label="Exercise rest">
+      <div className="flex justify-between items-center">
+        <strong>Exercise rest</strong>
+        <span className="text-muted">Auto-start {profile.autoStartRest ? 'on' : 'off'}</span>
+      </div>
+      <select aria-label="Rest exercise" className="w-full min-h-11 rounded-xl bg-sunk px-2 font-semibold border border-line"
+        value={exercise.slotId} disabled={saving || draft !== undefined}
+        onChange={event => setSelection(event.currentTarget.value)}>
+        {options.map(ex => <option key={ex.slotId} value={ex.slotId}>{ex.exerciseName}</option>)}
+      </select>
+      {draft === undefined ? (
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={button + ' text-accent-ink'} onClick={() => onStart(seconds)}>Start {formatTime(seconds)}</button>
+          <button type="button" className={button} disabled={saving} onClick={() => setDraft(String(seconds))}>{saved ? 'Edit rest' : 'Set rest'}</button>
+        </div>
+      ) : (
+        <>
+          <label className="flex items-center gap-2">
+            <span>Seconds ({MIN_REST}–{MAX_REST})</span>
+            <input className="w-20 min-h-11 ml-auto rounded-xl bg-sunk text-center text-base border border-line"
+              aria-label="Rest seconds" type="number" inputMode="numeric" min={MIN_REST} max={MAX_REST} step={1}
+              disabled={saving} value={draft} onChange={event => setDraft(event.currentTarget.value)} />
+          </label>
+          <div className="flex gap-2">
+            <button type="button" className={button + ' flex-1'} disabled={saving}
+              onClick={() => { setDraft(undefined); setError(false); }}>Cancel</button>
+            <button type="button" className={button + ' flex-1 text-accent-ink'} disabled={saving || !validRestSeconds(Number(draft))}
+              onClick={() => void save(Number(draft))}>Save rest</button>
+          </div>
+          {saved && <button type="button" className={button + ' w-full'} disabled={saving}
+            onClick={() => void save()}>Use tier default · {formatTime(defaultRestSeconds(exercise.tier))}</button>}
+          {error && <p role="alert" className="text-bad">Rest preference could not be saved.</p>}
+        </>
+      )}
+      {paired && <p className="text-muted">Rest after both moves. The closing move’s saved time takes priority.</p>}
+    </section>
+  );
+}
+
 export const RestTimer: React.FC<RestTimerProps> = ({
+  preferences,
   focusTarget,
   remainingRef,
   frozenMs,
   restRequest = null,
   setsLogged = 0,
-  defaultT1Sec = 240, // 4:00 (T1: 3-5 min)
-  defaultT2Sec = 150, // 2:30 (T2: 2-3 min)
-  defaultT3Sec = 90,  // 1:30 (T3: 60-90 sec)
+  defaultT1Sec = defaultRestSeconds('T1'), // 4:00 (T1: 3-5 min)
+  defaultT2Sec = defaultRestSeconds('T2a'), // 2:30 (T2: 2-3 min)
+  defaultT3Sec = defaultRestSeconds('T3a'),  // 1:30 (T3: 60-90 sec)
   profileId = 'default',
 }) => {
   const frozen = frozenMs !== undefined;
@@ -105,7 +180,9 @@ export const RestTimer: React.FC<RestTimerProps> = ({
     return () => clearInterval(interval);
   }, [targetEndTimestamp, frozen]);
 
+  const manual = useRef(false);
   const startTimer = (seconds: number, open = true) => {
+    manual.current = open;
     const end = Date.now() + seconds * 1000;
     setTargetEndTimestamp(end);
     setSecondsRemaining(seconds);
@@ -118,7 +195,9 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   useEffect(() => {
     if (!restRequest || restRequest.id === lastRequestId.current) return;
     lastRequestId.current = restRequest.id;
-    if (!frozen) startTimer(restRequest.seconds, false);
+    if (frozen) return;
+    if (restRequest.seconds) startTimer(restRequest.seconds, false);
+    else if (!manual.current) cancelTimer();
   }, [restRequest]);
 
   const adjustTimer = (deltaSec: number) => {
@@ -136,12 +215,6 @@ export const RestTimer: React.FC<RestTimerProps> = ({
     setRestDone(false);
     setTargetEndTimestamp(null);
     setSecondsRemaining(0);
-  };
-
-  const formatTime = (secs: number) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
   if (frozen) return null;
@@ -246,6 +319,7 @@ export const RestTimer: React.FC<RestTimerProps> = ({
               Skip Rest
             </button>
           )}
+          {preferences && <ExerciseRest key={preferences.session.sessionId} {...preferences} onStart={startTimer} />}
         </div>
       ) : !focusTarget && (
         <button

@@ -17,6 +17,21 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
     }
     return {};
   }
+  // Only one draft per lifter. Scope the waiting list to that exact session
+  // so deferring never affects the next workout or the saved exercise order.
+  const waitingKey = 'jnt2_busy:' + session?.profileId;
+  function readDeferred(): string[] {
+    if (!session || session.isEditingCompleted) return [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(waitingKey) ?? 'null');
+      if (saved?.scope === cursorKey && Array.isArray(saved.slots)) {
+        return saved.slots.filter((id: unknown) => typeof id === 'string');
+      }
+    } catch { /* A bad or inaccessible queue cannot block the workout. */ }
+    return [];
+  }
+  const [deferred, setDeferred] = useState<string[]>(readDeferred);
+  const [waitingAtRisk, setWaitingAtRisk] = useState(false);
   const [scope, setScope] = useState(cursorKey);
   const [selection, setSelection] = useState<Selection>(readCursor);
   const [open, setOpen] = useState(false);
@@ -35,11 +50,30 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
   if (scope !== cursorKey) {
     setScope(cursorKey);
     setSelection(readCursor());
+    setDeferred(readDeferred());
     setJump(undefined);
     setOpen(false);
   }
-  const flow = session && workoutFlow(session, selection.slotId);
+  const flow = session && workoutFlow(session, selection.slotId, deferred);
   const currentSlot = flow?.current?.exercise.slotId;
+  const waiting = flow?.waiting ?? [];
+  // Reaching a waiting exercise (automatically or by jumping) releases it.
+  // Prune finished, removed and invalid slots before saving the queue.
+  const waitingJSON = JSON.stringify(waiting);
+  useEffect(() => {
+    if (!deferred.length) return;
+    if (JSON.stringify(deferred) !== waitingJSON) setDeferred(waiting);
+    // A queued pair can return on its second member. Keep that exact slot
+    // selected when removing both members from the queue.
+    if (currentSlot && deferred.includes(currentSlot)) {
+      setSelection(previous => ({ ...previous, slotId: currentSlot }));
+    }
+    try {
+      if (waiting.length) localStorage.setItem(waitingKey, JSON.stringify({ scope: cursorKey, slots: waiting }));
+      else localStorage.removeItem(waitingKey);
+      setWaitingAtRisk(false);
+    } catch { setWaitingAtRisk(true); }
+  }, [cursorKey, waitingKey, currentSlot, waitingJSON, deferred]);
   const active = !!session;
   const previousView = useRef(focus);
   const paused = session?.timer?.runningSince === null;
@@ -106,6 +140,14 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
     }
   }
 
+  function defer() {
+    if (!flow?.canDefer || !currentSlot || paused || committing.current.size) return;
+    intent.current++;
+    setDeferred([...waiting, currentSlot]);
+    setSelection({});
+    setJump({ manual: true });
+  }
+
   async function afterCommit(slotId: string, setId: string, operation: () => Promise<boolean>, advance: boolean) {
     const key = JSON.stringify([slotId, setId]);
     if (committing.current.has(key)) return;
@@ -122,7 +164,7 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
   }
 
   return {
-    flow, open, advancing, select, afterCommit, review: selection.review,
+    flow, open, advancing, select, defer, waitingAtRisk, afterCommit, review: selection.review,
     show: () => { intent.current++; setJump(undefined); setOpen(true); },
     close: () => setOpen(false),
     resume: () => setSelection({ slotId: currentSlot }),

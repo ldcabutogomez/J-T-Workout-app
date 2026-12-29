@@ -26,6 +26,17 @@ export function pairExercises(session: WorkoutSession, slotId: string, partner?:
   if (partner) pairs.push([slotId, partner]);
   if (!validSupersets(pairs, undefined, session.exercises)) throw new Error('Choose two different exercises that are free to pair.');
   const next = { ...session, updatedTime: now };
+  const prior = pairedWith(session, slotId);
+  // Unpairing ends the current round, even if the same exercises are paired again later.
+  if (prior && prior !== partner) {
+    next.exercises = session.exercises.map(ex => ex.slotId !== slotId && ex.slotId !== prior ? ex : {
+      ...ex, sets: ex.sets.map(set => {
+        if (!set.restPartnerSlotId) return set;
+        const { restPartnerSlotId: _old, ...logged } = set;
+        return logged;
+      }),
+    });
+  }
   if (pairs.length) next.supersets = pairs;
   else delete next.supersets;
   if (next.supersetNext && !pairs.some(pair => pair.includes(next.supersetNext!))) delete next.supersetNext;

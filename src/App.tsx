@@ -50,6 +50,8 @@ import { ACTIVITY_PREVIEW, useMockCommunity } from './dev/mockCommunity';
 import { NotificationsPanel } from './components/NotificationsPanel';
 import { disablePush, notifyPartner } from './sync/push';
 import { usePartnerPush } from './sync/usePartnerPush';
+import { CompletionReceipt, type Receipt } from './components/CompletionReceipt';
+import { clearPendingActivity, cancelDeletedActivity } from './sync/activityDelivery';
 import { queueWorkoutAlert } from './sync/workoutAlerts';
 import { TAUNT_COOLDOWN_MS, TAUNT_FRESH_MS, TAUNT_LEVEL, perksBetween, tauntText, tauntUnlocked, BATTERY_FLAIR } from './lib/perks';
 import { haptic, installTapHaptics, setFeedbackPrefs } from './lib/feedback';
@@ -76,6 +78,7 @@ import { clearCornerDevices } from './lib/cornerDirect';
 import { useCorner } from './components/CornerSync';
 import { SettingsTab } from './components/SettingsTab';
 import { VerificationTab } from './components/VerificationTab';
+import { automaticRestSeconds, validRestSeconds } from './engine/smartRest';
 import { RestTimer, type RestRequest } from './components/RestTimer';
 import { ToastStack, type ToastItem } from './components/Toast';
 import { WorkoutSummary, type WorkoutSummaryData } from './components/WorkoutSummary';
@@ -145,10 +148,12 @@ export default function App() {
   const [partnerHistory, setPartnerHistory] = useState<Record<string, WorkoutSession[]> | null>(null);
   const [banner, setBanner] = useState<{ text: string; error?: boolean } | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [lastReceipt, setLastReceipt] = useState<Receipt | null>(null);
   const [summary, setSummary] = useState<WorkoutSummaryData | null>(null);
   const paused = isWorkoutPaused(activeSession);
   const remainingRest = useRef<() => number>(null);
   const [restMount, setRestMount] = useState<HTMLDivElement | null>(null);
+  const [restSlotId, setRestSlotId] = useState<string>();
   const [restRequest, setRestRequest] = useState<RestRequest | null>(null);
   const toastId = useRef(0);
 
@@ -295,10 +300,11 @@ export default function App() {
 
   // This phone's lifter is who it is locked to, so syncing never disagrees with the profile in use.
   const meId = profile?.id ?? null;
-  const paired = Boolean(cloudConfig && pairing.code && meId);
-  const partnerPush = usePartnerPush(cloudConfig, pairing.code, deviceId, profile);
-  const latest = useRef({ profiles, code: pairing.code, meId });
-  latest.current = { profiles, code: pairing.code, meId };
+  const pairingCode = pairing.profileId && pairing.profileId !== meId ? null : pairing.code;
+  const paired = Boolean(cloudConfig && pairingCode && meId);
+  const partnerPush = usePartnerPush(cloudConfig, pairingCode, deviceId, profile);
+  const latest = useRef({ profiles, code: pairingCode, meId });
+  latest.current = { profiles, code: pairingCode, meId };
 
   /** Pushes this phone's stats-only snapshot, then pulls the partner's. Safe to call any time; failures just show a status. */
   const syncNow = async () => {
@@ -328,6 +334,7 @@ export default function App() {
       syncFailures.current = 0;
       setSyncStatus({ state: 'ok', at: Date.now(), lastPushAt: now, lastPullAt: Date.now(), remoteCount: others.length, lastPushed });
     } catch (error) {
+      if (latest.current.code !== code || latest.current.meId !== mine.id) return;
       syncFailures.current += 1;
       const message = typeof navigator !== 'undefined' && navigator.onLine === false ? 'Offline. Will retry when you are back online.' : (error as Error).message;
       setSyncStatus((prev) => ({ ...prev, state: 'error', error: message, at: prev.at }));
@@ -388,6 +395,10 @@ export default function App() {
   const realCommunity = useCommunity(cloudConfig, profile ?? null, history, async () => (profile ? dbService.getSessionHistory(profile.id, false) : []), deviceId, paired ? remote : []);
   const mockCommunity = useMockCommunity();
   const community = ACTIVITY_PREVIEW ? mockCommunity : realCommunity;
+  const delivery = community.delivery;
+  useEffect(() => {
+    setLastReceipt(null);
+  }, [profile?.id, community.userId, activeSession?.sessionId]);
   useEffect(() => {
     const open = (search: string) => {
       const params = new URLSearchParams(search);
@@ -446,7 +457,7 @@ export default function App() {
     const wait = (profile.taunt?.at ?? 0) + TAUNT_COOLDOWN_MS - Date.now();
     if (wait > 0) { showToast(`Easy, champ. Another taunt in ${Math.ceil(wait / 60_000)} min.`); return; }
     haptic('pr');
-    notifyPartner(cloudConfig, pairing.code, deviceId, 'taunt');
+    notifyPartner(cloudConfig, pairingCode, deviceId, 'taunt');
     void updateProfile({ ...profile, taunt: { id: tauntId, at: Date.now() } });
     showToast('Taunt sent');
   };
@@ -672,6 +683,24 @@ export default function App() {
     }
   };
 
+  const saveExerciseRest = async (exerciseId: string, seconds?: number) => {
+    const current = activeSessionRef.current;
+    if (!profile || !current || workout.busy.current || current.isEditingCompleted || isWorkoutPaused(current)
+      || !exerciseId.trim() || Object.hasOwn(Object.prototype, exerciseId)
+      || !current.exercises.some(ex => ex.exerciseId === exerciseId)
+      || (seconds !== undefined && !validRestSeconds(seconds))) return false;
+    const prefs = { ...profile.restSecondsByExercise };
+    if (seconds === undefined) delete prefs[exerciseId];
+    else prefs[exerciseId] = seconds;
+    try {
+      await saveWorkoutUpdate({ ...profile, restSecondsByExercise: prefs }, current, current);
+      return true;
+    } catch (error) {
+      showBanner((error as Error).message, true);
+      return false;
+    }
+  };
+
   const handleLogSet = async (
     slotId: string,
     setId: string,
@@ -738,10 +767,8 @@ export default function App() {
         haptic('setLogged');
       }
 
-      const allDone = requiredExercises(updated).every((item) => item.sets.every((set) => set.completed));
-      // Rest still helps between sets of an extra, even once the program's own sets are all done.
-      if (profile?.autoStartRest && exercise && (!allDone || exercise.isExtra) && !updated.isEditingCompleted) {
-        const seconds = exercise.tier === 'T1' ? 240 : exercise.tier.startsWith('T2') ? 150 : 90;
+      const seconds = automaticRestSeconds(profile, updated, slotId, setId);
+      if (seconds !== undefined) {
         setRestRequest((prev) => ({ id: (prev?.id ?? 0) + 1, seconds }));
       }
       return true;
@@ -1027,9 +1054,10 @@ export default function App() {
             }
           }
         }
-        if (celebrate && cloudConfig && pairing.code) {
+        let alert: ReturnType<typeof queueWorkoutAlert> = undefined;
+        if (celebrate && cloudConfig && pairingCode) {
           const pr = computeHighlights(completed, history).results.find((result) => result.kind === 'all_time_pr');
-          queueWorkoutAlert({ config: cloudConfig, code: pairing.code, deviceId, profileId: profile.id },
+          alert = queueWorkoutAlert({ config: cloudConfig, code: pairingCode, deviceId, profileId: profile.id },
             result.session, wasEditing, pr?.exerciseName, newBadges[0]?.name);
         }
         const nextTitle = savedProfile.cycleCompleted ? undefined : getDayPrescription(savedProfile.currentWeek, savedProfile.currentDay, savedProfile).title;
@@ -1039,6 +1067,11 @@ export default function App() {
         const levelAfter = levelFor(updatedHistory, savedProfile);
         const posted = community.signedIn ? workoutActivity(completed, history, streak.streakWeeks) : null;
         setSummary({
+          receipt: {
+            sourceId: 'w:' + completed.sessionId, createdAt: completed.completedTime ?? Date.now(),
+            profileId: profile.id, account: delivery?.key, alert, paired,
+            eligible: celebrate && !completed.isPartial && !completed.isDemo,
+          },
           post: posted ?? undefined,
           title: completed.workoutKind === 'custom' ? (completed.customName ?? 'Custom workout') : `Week ${completed.week} · ${dayLabel(completed)}`,
           message: completed.encouragementMessage ?? '',
@@ -1192,18 +1225,21 @@ export default function App() {
       updatedTime: now,
     };
     await dbService.saveRun(run);
+    let queued = false;
     if (post?.share) {
       const posted = runActivity(run, runs, post.wrap);
-      community.publish('run', posted.sourceId, posted.summary);
-    }
-    setRuns(await dbService.getRunHistory(profile.id));
+      queued = !!delivery?.enqueue([{ ...posted, kind: 'run', createdAt: run.startTime + run.durationSeconds * 1000 }]);
+    } else if (post) delivery?.keepPrivate('r:' + run.runId);
+    // A refresh or sharing failure must never prompt a second local save.
+    setRuns(current => [run, ...current].sort((a, b) => b.startTime - a.startTime));
     haptic('finish');
-    showToast('Run saved.', 'badge');
+    if (post?.share && !queued) showBanner('Run saved. Could not queue the post. Check Activity and device storage.', true);
+    else showToast(queued ? 'Run saved. Activity post queued.' : 'Run saved.', 'badge');
   };
 
-  /** Posts or refreshes the last 20 finished workouts and 20 runs, each with its original time. */
-  const shareHistory = async (): Promise<number> => {
-    if (!profile) return 0;
+  /** Local preview only. The Activity sheet submits explicitly selected summaries. */
+  const historyPreview = async (): Promise<PublishItem[]> => {
+    if (!profile) return [];
     const [sessions, allRuns] = await Promise.all([dbService.getSessionHistory(profile.id, false), dbService.getRunHistory(profile.id)]);
     const goal = profile.weeklyGoalSessions ?? 4;
     const items: PublishItem[] = [];
@@ -1220,16 +1256,15 @@ export default function App() {
       const posted = runActivity(run, allRuns);
       items.push({ kind: 'run', sourceId: posted.sourceId, summary: posted.summary, createdAt: run.startTime + run.durationSeconds * 1000 });
     }
-    const sent = await community.shareHistory(items);
-    showToast(sent ? `Refreshed ${sent} activities.` : 'Nothing to share yet.');
-    return sent;
+    return items.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
   };
 
   const handleDeleteRun = async (runId: string) => {
     if (!profile || !window.confirm('Delete this run? This cannot be undone.')) return;
     try {
       await dbService.deleteRun(runId);
-      community.unpublish(`r:${runId}`);
+      cancelDeletedActivity(profile.id, 'r:' + runId);
+      if (delivery?.key) delivery.remove('r:' + runId);
       setRuns(await dbService.getRunHistory(profile.id));
       showBanner('Run deleted.');
     } catch (error) {
@@ -1245,6 +1280,20 @@ export default function App() {
     }).catch(() => { if (mounted) setCanUndoImport(false); });
     return () => { mounted = false; };
   }, [tab, profiles]);
+
+  // A backup can replace the phone's owner just as a manual switch can.
+  // Invalidate outstanding requests before another profile can render.
+  const releasePhone = () => {
+    realCommunity.signOut(true);
+    setActivityFocus(null);
+    clearCorner();
+    clearLock();
+    setLockedId(null);
+    detachPhone();
+    setPairing({ code: null, profileId: null });
+    setRemote([]);
+    setSyncStatus({ state: 'idle' });
+  };
 
   const refreshAfterImport = async () => {
     // The transaction has committed. If reloading fails, prefer a fresh read over
@@ -1262,6 +1311,7 @@ export default function App() {
         setHistory(records);
         setRuns(runRecords);
       } else {
+        if (profile || lockedId || pairing.code) releasePhone();
         workout.adopt(null);
         setHistoryReady(false);
         setHistory([]);
@@ -1283,13 +1333,21 @@ export default function App() {
         replacing = true;
         result = await result.replace();
       }
-      if (result.success && replacing) { clearAllPendingSetEdits(); clearCorner(); }
+      if (result.success && replacing) {
+        clearAllPendingSetEdits();
+        clearPendingActivity();
+        delivery?.reload();
+        setLastReceipt(null);
+        clearCorner();
+      }
       if (result.success) await refreshAfterImport();
       return result;
     });
   };
 
   const chooseUser = (profileId: string) => {
+    // A chooser with no valid lock must never claim an old sign-in on reload.
+    realCommunity.signOut(Boolean(pairing.profileId && pairing.profileId !== profileId));
     writeLock(profileId);
     setLockedId(profileId);
     // Syncing follows the owner of the phone. A link made while the phone belonged to someone else is dropped.
@@ -1308,14 +1366,8 @@ export default function App() {
   const switchUser = () => {
     if (workout.busy.current) return showBanner('Wait for the workout to save before switching lifters.', true);
     const name = profile?.name ?? 'the current user';
-    if (!window.confirm(`Switch who uses this phone? ${name}'s partner link on this phone will be removed (their workouts stay saved). You will pick who is using it next.`)) return;
-    clearCorner();
-    clearLock();
-    setLockedId(null);
-    detachPhone();
-    setPairing({ code: null, profileId: null });
-    setRemote([]);
-    setSyncStatus({ state: 'idle' });
+    if (!window.confirm(`Switch who uses this phone? This signs ${name} out of Activity and removes their partner link on this phone. Their workouts stay saved.`)) return;
+    releasePhone();
   };
 
   if (initError) {
@@ -1324,7 +1376,7 @@ export default function App() {
         message={initError}
         onRetry={() => setInitAttempt((n) => n + 1)}
         onExportRaw={async () => { await exportTextFile(`jnt2-raw-data-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportRaw()); }}
-        onStartFresh={async () => { await clearCornerDevices(); await dbService.resetAll(); clearAllPendingSetEdits(); window.location.reload(); }}
+        onStartFresh={async () => { await clearCornerDevices(); await dbService.resetAll(); releasePhone(); clearAllPendingSetEdits(); clearPendingActivity(); window.location.reload(); }}
       />
     );
   }
@@ -1384,7 +1436,7 @@ export default function App() {
     <div className="coast-app" data-logging={Boolean(activeSession) && tab === 'today'}>
       {paused && activeSession && !workout.failure && <PausedWorkout session={activeSession} busy={workout.saving} onResume={() => void changePause(false)} />}
       {workout.failure && <DraftSaveError failure={workout.failure} current={activeSession} onReload={workout.reload} />}
-      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={Boolean(cloudConfig && pairing.code)} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
+      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={paired} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
       <header className="coast-top">
         <nav aria-label="Primary navigation">
           <div className="coast-bar">
@@ -1404,7 +1456,12 @@ export default function App() {
             </div>
             <div className="coast-tools">
               <PWAInstallButton activeWorkout={Boolean(activeSession) || workout.saving} />
-              <RestTimer remainingRef={remainingRest} frozenMs={paused ? activeSession?.timer?.pausedRestMs ?? 0 : undefined} focusTarget={restMount} key={profile?.id ?? 'none'} profileId={profile?.id} restRequest={restRequest} setsLogged={activeSession ? activeSession.exercises.reduce((sum, item) => sum + item.sets.filter((set) => set.completed).length, 0) : 0} />
+              <RestTimer remainingRef={remainingRest} frozenMs={paused ? activeSession?.timer?.pausedRestMs ?? 0 : undefined}
+                focusTarget={restMount} key={profile?.id ?? 'none'} profileId={profile?.id} restRequest={restRequest}
+                preferences={profile && activeSession && !activeSession.isEditingCompleted ? {
+                  profile, session: activeSession, slotId: restSlotId, saving: workout.saving, onSave: saveExerciseRest,
+                } : undefined}
+                setsLogged={activeSession ? activeSession.exercises.reduce((sum, item) => sum + item.sets.filter((set) => set.completed).length, 0) : 0} />
               <button type="button" onClick={() => setTab('verify')} aria-current={tab === 'verify' ? 'page' : undefined} aria-label="Workbook mapping and engine checks" title="Workbook mapping and engine checks">
                 <BookOpen aria-hidden="true" /><span className="hidden lg:inline">Workbook</span>
               </button>
@@ -1424,8 +1481,10 @@ export default function App() {
       {banner && <div role={banner.error ? 'alert' : 'status'} className={`coast-banner z-20 px-4 py-2 text-xs font-bold text-center ${banner.error ? 'bg-bad text-on-accent' : 'bg-ink text-paper'}`}>{banner.text}</div>}
 
       <main key={tab} className="coast-main" data-page={tab}>
+        {tab === 'today' && !activeSession && lastReceipt && lastReceipt.profileId === profile?.id &&
+          <CompletionReceipt receipt={lastReceipt} delivery={delivery} onDismiss={() => setLastReceipt(null)} />}
         {tab === 'today' && <TodayTab onSaveEquipment={saveEquipment} onPair={changePair} key={profile?.id}
-          saving={workout.saving} onViewChange={changeWorkoutView} restMountRef={setRestMount}
+          saving={workout.saving} onViewChange={changeWorkoutView} restMountRef={setRestMount} onRestSlotChange={setRestSlotId}
           onOpenProgram={() => setTab('program')} onOpenProgress={() => setTab('progress')} extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onPause={slotId => void changePause(true, slotId)} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
         {tab === 'program' && (
           <>
@@ -1443,12 +1502,14 @@ export default function App() {
           if (!profile || !window.confirm('Delete this session record? This cannot be undone.')) return;
           try {
             await dbService.deleteSession(id, demo);
-            community.unpublish(`w:${id}`);
+            cancelDeletedActivity(profile.id, 'w:' + id);
+            if (delivery?.key) delivery.remove('w:' + id);
+            setLastReceipt(receipt => receipt?.sourceId === 'w:' + id ? null : receipt);
             setHistory(await dbService.getSessionHistory(profile.id, true));
             showBanner('Session deleted.');
           } catch (error) { showBanner((error as Error).message, true); }
         }} />}
-        {tab === 'activity' && <ActivityTab community={community} config={cloudConfig} memberName={profile?.name ?? ''} me={profile ?? undefined} focus={activityFocus} onShareHistory={shareHistory} />}
+        {tab === 'activity' && <ActivityTab key={community.userId ?? 'signed-out'} community={community} config={cloudConfig} memberName={profile?.name ?? ''} me={profile ?? undefined} focus={activityFocus} onPreview={historyPreview} />}
         {tab === 'together' && <TogetherTab onUpdateProfile={updateProfile} history={history} partnerSnapshots={remote} onSync={syncNow} board={leaderboard} youId={paired ? (meId ?? '') : (profile?.id ?? '')} pairing={pairingUi} profiles={profiles} youLevel={myLevel} onTaunt={sendTaunt} />}
         {tab === 'settings' && <SettingsTab onSaveEquipment={saveEquipment} history={history} level={myLevel}
           recovery={profile && historyReady && (
@@ -1474,7 +1535,16 @@ export default function App() {
 
       <ToastStack toasts={toasts} />
       {profile && !profile.gender && <GenderPrompt profile={profile} onChoose={(gender) => void updateProfile({ ...profile, gender })} />}
-      {summary && <WorkoutSummary data={summary} onDone={(post) => { if (post) community.publish('workout', post.sourceId, post.summary); setSummary(null); setTab('today'); }} />}
+      {summary && summary.receipt.profileId === profile?.id && <WorkoutSummary data={summary} onDone={(post) => {
+        const { receipt } = summary;
+        const sameAccount = receipt.account && receipt.account === delivery?.key;
+        if (post && (!sameAccount || !delivery.enqueue([{ ...post, kind: 'workout', createdAt: receipt.createdAt }]))) return false;
+        if (!post && sameAccount) delivery.keepPrivate(receipt.sourceId);
+        setLastReceipt(receipt);
+        setSummary(null);
+        setTab('today');
+        return true;
+      }} />}
       {runLogOpen && profile && <RunLogSheet defaultUnit={preferredRunUnit(runs)} canPost={community.signedIn} recentRuns={runs} onSave={handleSaveRun} onClose={() => setRunLogOpen(false)} />}
       {moveSlot && sheetData && (
         <MoveSheet

@@ -53,9 +53,17 @@ export function estimateWorkout(session: WorkoutSession, pace: number | null, no
   if (pace === null) return { state: 'learning', paused };
 
   const elapsed = workoutElapsedMs(session, now);
-  const lastLog = done.reduce((last, set) => Math.max(last, set.timestamp ?? last), session.startTime);
-  // A wall-clock set stamp may include breaks. Never charge more than the active timer.
-  const atLastLog = Math.min(elapsed, lastLog - session.startTime);
+  // Older drafts have wall-clock timestamps only. Recover the offset for the current
+  // running segment and cap earlier estimates at the time already accumulated.
+  const { timer } = session;
+  const atLastLog = Math.min(elapsed, done.reduce((last, set) => {
+    if (set.activeElapsedMs !== undefined) return Math.max(last, set.activeElapsedMs);
+    if (set.timestamp === undefined) return last;
+    const offset = timer?.runningSince != null && set.timestamp >= timer.runningSince
+      ? timer.accumulatedMs + set.timestamp - timer.runningSince
+      : Math.min(timer?.accumulatedMs ?? elapsed, set.timestamp - session.startTime);
+    return Math.max(last, offset);
+  }, 0));
   // Let today's pace influence the forecast only after a few sets. Cap its effect at 12.5%.
   const observed = done.length >= 3 && atLastLog > 0 ? atLastLog / done.length : pace;
   const blended = pace * 0.75 + Math.max(pace * 0.5, Math.min(pace * 1.5, observed)) * 0.25;

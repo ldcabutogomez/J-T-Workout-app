@@ -40,6 +40,7 @@ function parsePublicAvatar(value: unknown): Pick<ProfileAvatar, 'thumb' | 'color
 
 async function call(config: CloudConfig, session: AuthSession, path: string, init: RequestInit, fetchImpl: typeof fetch): Promise<unknown> {
   const response = await fetchImpl(`${config.url}/rest/v1/${path}`, {
+    signal: AbortSignal.timeout(20_000),
     ...init,
     headers: { 'Content-Type': 'application/json', apikey: config.anonKey, Authorization: `Bearer ${session.accessToken}`, ...((init.headers as Record<string, string>) ?? {}) },
   });
@@ -87,13 +88,6 @@ export async function pullMembers(config: CloudConfig, session: AuthSession, fet
     if (parsed) out.push({ ...parsed, sourceDeviceId: parsed.deviceId, deviceId: `u:${row.user_id}`, name: typeof row.display_name === 'string' ? row.display_name : parsed.name });
   }
   return out;
-}
-
-export async function publishActivity(config: CloudConfig, session: AuthSession, kind: 'workout' | 'run', sourceId: string, summary: ActivitySummary, fetchImpl: typeof fetch = fetch): Promise<void> {
-  await call(config, session, 'activities?on_conflict=user_id,source_id', {
-    method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
-    body: JSON.stringify({ user_id: session.userId, kind, source_id: sourceId, summary }),
-  }, fetchImpl);
 }
 
 export async function removeActivity(config: CloudConfig, session: AuthSession, sourceId: string, fetchImpl: typeof fetch = fetch): Promise<void> {
@@ -173,8 +167,10 @@ export async function deleteComment(config: CloudConfig, session: AuthSession, c
   await call(config, session, `activity_comments?id=eq.${encodeURIComponent(commentId)}&user_id=eq.${session.userId}`, { method: 'DELETE' }, fetchImpl);
 }
 
-export async function removeActivityById(config: CloudConfig, session: AuthSession, activityId: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-  await call(config, session, `activities?id=eq.${encodeURIComponent(activityId)}&user_id=eq.${session.userId}`, { method: 'DELETE' }, fetchImpl);
+export async function removeActivityById(config: CloudConfig, session: AuthSession, activityId: string, fetchImpl: typeof fetch = fetch): Promise<string | undefined> {
+  const rows = await call(config, session, `activities?id=eq.${encodeURIComponent(activityId)}&user_id=eq.${session.userId}&select=source_id`,
+    { method: 'DELETE', headers: { Prefer: 'return=representation' } }, fetchImpl);
+  return Array.isArray(rows) && typeof rows[0]?.source_id === 'string' ? rows[0].source_id : undefined;
 }
 
 /** A like or comment someone left on one of your posts. */

@@ -1,8 +1,9 @@
+import { ActivitySharing } from './ActivitySharing';
 import { useEffect, useRef, useState } from 'react';
 import { Bell, BellOff, Heart, MessageCircle, RefreshCw, Send, Trash2 } from 'lucide-react';
 import type { UserProfile } from '../types';
 import type { CommunityState } from '../sync/useCommunity';
-import { COMMENT_MAX, type FeedItem, type NotificationItem } from '../sync/community';
+import { COMMENT_MAX, type FeedItem, type NotificationItem, type PublishItem } from '../sync/community';
 import { Avatar } from './Avatar';
 import { AnatomyMap } from './AnatomyMap';
 import type { CloudConfig } from '../sync/cloud';
@@ -213,16 +214,14 @@ interface ActivityTabProps {
   me?: UserProfile;
   /** A post to scroll to and open, from a notification or a link. */
   focus?: { id: string; n: number } | null;
-  /** Posts this lifter's past finished workouts and runs. Resolves with how many were sent. */
-  onShareHistory: () => Promise<number>;
+  onPreview: () => Promise<PublishItem[]>;
 }
 
-export function ActivityTab({ community, config, memberName, me, focus, onShareHistory }: ActivityTabProps) {
+export function ActivityTab({ community, config, memberName, me, focus, onPreview }: ActivityTabProps) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [filter, setFilter] = useState<'all' | 'mine'>('all');
   const [section, setSection] = useState<'feed' | 'messages'>('feed');
-  const [sharing, setSharing] = useState(false);
   const [local, setLocal] = useState<{ id: string; n: number } | null>(null);
   const target = local && (!focus || local.n >= focus.n) ? local : focus ?? null;
   // Everyone's posts, so the one being opened is never filtered out.
@@ -284,12 +283,6 @@ export function ActivityTab({ community, config, memberName, me, focus, onShareH
   }
 
   const items = filter === 'mine' ? community.feed.filter((item) => item.userId === community.userId) : community.feed;
-  const share = async () => {
-    if (!window.confirm('Post or refresh your last 20 finished workouts and 20 runs in Activity? Existing posts keep their likes and comments while workout muscle maps are updated. Notes, exercise lists and set logs are not shared.')) return;
-    setSharing(true);
-    try { await onShareHistory(); } finally { setSharing(false); }
-  };
-
   const messages = section === 'messages' ? config : null;
   return (
     <div>
@@ -322,18 +315,17 @@ export function ActivityTab({ community, config, memberName, me, focus, onShareH
             )}
             {items.length === 0 && !community.busy && (
               <div className="card p-4 space-y-2">
-                <p className="text-xs text-muted">{filter === 'mine' ? 'You have not posted yet.' : 'No activity yet.'} Finish a workout or log a run and it shows up here.</p>
-                <button onClick={() => void share()} disabled={sharing} className={`${button} bg-accent text-on-accent`}>{sharing ? 'Refreshing…' : 'Share my history'}</button>
+                <p className="text-xs text-muted">{filter === 'mine' ? 'You have not posted yet.' : 'No activity yet.'} Choose Post to Activity when you finish a workout or log a run.</p>
               </div>
             )}
             {items.map((item) => <Card key={item.id} item={item} community={community} me={me} focusSignal={target?.id === item.id ? target.n : undefined} />)}
           </div>
           <div className="coast-stack activity-access">
+            {community.delivery?.key && <ActivitySharing delivery={community.delivery} account={[memberName, community.email].filter(Boolean).join(' · ')} onPreview={onPreview} />}
             <Notifications community={community} onOpenPost={(id) => setLocal({ id, n: Date.now() })} />
             <section className="card activity-account space-y-3">
               <h2>Sharing</h2>
               <p className="text-sm text-muted">You post as <strong className="text-ink">{memberName || 'your profile name'}</strong>. Your notes and individual sets stay private.</p>
-              {items.length > 0 ? <button onClick={() => void share()} disabled={sharing} className="btn-secondary w-full">{sharing ? 'Refreshing…' : 'Refresh shared history'}</button> : null}
               <button onClick={() => { if (window.confirm('Sign out of the community? Your data stays on this phone.')) community.signOut(); }} className="btn-secondary w-full">Sign out{community.email ? ` (${community.email})` : ''}</button>
             </section>
           </div>

@@ -63,6 +63,8 @@ function validateSet(value: unknown): value is LoggedSet {
     && typeof value.completed === 'boolean'
     && completedValues
     && (value.timestamp === undefined || finiteNonNegative(value.timestamp))
+    && (value.activeElapsedMs === undefined || finiteNonNegative(value.activeElapsedMs))
+    && (value.restPartnerSlotId === undefined || (typeof value.restPartnerSlotId === 'string' && value.restPartnerSlotId.length > 0))
     && (value.rir === undefined || finiteNonNegative(value.rir))
     && (value.isAmrap === undefined || typeof value.isAmrap === 'boolean')
     && (value.userLoadOverride === undefined || typeof value.userLoadOverride === 'boolean')

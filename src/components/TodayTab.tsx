@@ -46,6 +46,7 @@ import '../equipment.css';
 import { FocusPreview } from './FocusPreview';
 import { WorkoutEstimate } from './WorkoutEstimate';
 import { ExerciseNavigator } from './ExerciseNavigator';
+import { repeatValues } from '../engine/workoutFlow';
 import { useWorkoutNavigation } from '../lib/useWorkoutNavigation';
 import { usePendingInput } from '../lib/usePendingInput';
 import { pendingDecisionKey, pendingSetKey } from '../lib/pendingSetEdits';
@@ -75,6 +76,7 @@ interface TodayTabProps {
   saving: boolean;
   onViewChange: (view: 'full' | 'focus') => void;
   restMountRef: React.Ref<HTMLDivElement>;
+  onRestSlotChange?: (slotId?: string) => void;
   onLogSet: (slotId: string, setId: string, reps: number, load: number, rir: number, amrapDeclined?: boolean) => Promise<boolean>;
   onUndoSet: (slotId: string, setId: string) => Promise<boolean>;
   onBackoffDecision: (slotId: string, load: number) => void;
@@ -120,7 +122,7 @@ export function TodayTab({
   profile,
   activeSession,
   onStartWorkout,
-  saving, onViewChange, restMountRef,
+  saving, onViewChange, restMountRef, onRestSlotChange,
   onLogSet,
   onUndoSet,
   onBackoffDecision,
@@ -172,6 +174,8 @@ export function TodayTab({
   });
   const focus = profile?.workoutView === 'focus' && !activeSession?.isEditingCompleted;
   const navigation = useWorkoutNavigation(activeSession, focus, !!profile?.autoAdvanceFull);
+  const activeSlotId = navigation.flow?.current?.exercise.slotId;
+  useEffect(() => { onRestSlotChange?.(activeSlotId); }, [onRestSlotChange, activeSlotId]);
   if (!profile) return <div className="p-6 text-center text-muted">Loading local profiles…</div>;
 
   const sheet = historyTarget && <ExerciseHistory movement={historyTarget} history={history} profile={profile}
@@ -313,7 +317,12 @@ export function TodayTab({
   }
 
   const programCount = requiredExercises(activeSession).length;
-  const { current: step, following, requiredDone } = navigation.flow!;
+  const { current: step, following, requiredDone, waiting, canDefer } = navigation.flow!;
+  const nextWaiting = activeSession.exercises.find(item => item.slotId === waiting[0]);
+  const busyControl = canDefer && (
+    <button type="button" className="set-shortcut" disabled={saving || navigation.advancing}
+      onClick={navigation.defer} title="Come back to this exercise after the others">Machine busy</button>
+  );
   const currentSetId = step?.set.setId;
   const review = focus && navigation.review && activeSession.exercises.find(item => item.slotId === navigation.review && item.sets.every(set => set.completed));
   const last = focus && activeSession.exercises.flatMap(exercise => exercise.sets
@@ -327,7 +336,7 @@ export function TodayTab({
       {focus && <span className="sr-only" role="status">{review ? 'Reviewing ' + review.exerciseName : step
         ? step.exercise.exerciseName + (step.decision ? ' · Choose back-off load' : ' · Set ' + (step.exercise.sets.indexOf(step.set) + 1))
         : 'All sets logged'}</span>}
-      {navigation.open && <ExerciseNavigator session={activeSession} currentSlotId={step?.exercise.slotId}
+      {navigation.open && <ExerciseNavigator session={activeSession} waiting={waiting} currentSlotId={step?.exercise.slotId}
         busy={saving} onClose={navigation.close} onReorder={onReorderExercise}
         onSelect={slotId => {
           setReopened(items => ({ ...items, [slotId]: true }));
@@ -450,6 +459,13 @@ export function TodayTab({
           </div>}
           {!focused && <ExerciseHowTo exerciseId={exercise.exerciseId} exerciseName={exercise.exerciseName} />}
           {focused && setup}
+          {isActive && nextWaiting && <div className="waiting-exercises">
+            <span role="status">{waiting.length} waiting · We’ll come back automatically</span>
+            {navigation.waitingAtRisk && <span role="alert" className="text-bad">The waiting list may reset on reload.</span>}
+            <button type="button" disabled={saving} onClick={() => navigation.select(nextWaiting.slotId)}>
+              Return to {nextWaiting.exerciseName}
+            </button>
+          </div>}
           {(selected.setup || selected.note || machine || (canUseBar && bar)) && (
             <button type="button" className="saved-setup" onClick={() => setHistoryTarget(exercise)}>
               <strong>{gym?.name ?? 'My setup'}{machine && ' · ' + machine.name}{canUseBar && bar && ' · ' + bar.name + ' ' + bar.weight + ' ' + unit}</strong>
@@ -459,6 +475,7 @@ export function TodayTab({
 
           {exercise.manualLoadDecisionPending && exercise.achievedRMReps != null && (
             <div tabIndex={-1} data-current={isActive && step?.decision}>
+              {isActive && step?.decision && busyControl}
               <BackoffDecision session={activeSession} saving={saving} pendingKey={pendingDecisionKey(activeSession, exercise)} unit={activeSession.settingsSnapshot.unit} increment={activeSession.settingsSnapshot.equipmentIncrement} warning={exercise.rmMismatchWarning} onSave={(load) => onBackoffDecision(exercise.slotId, load)} />
             </div>
           )}
@@ -482,6 +499,8 @@ export function TodayTab({
               key={JSON.stringify([set.setId, editKey, loadResets[exercise.slotId]])}
               pendingKey={editKey} session={activeSession} focus={focused} saving={saving}
               blockRepeat={focused && navigation.advancing}
+              repeat={activeSession.isEditingCompleted ? undefined : repeatValues(exercise, index)}
+              busyControl={isActive && step?.set === set && !step.decision && busyControl}
               setCount={exercise.sets.length}
               extra={exercise.isExtra === true}
               onRemove={exercise.isExtra && extras && !set.completed && exercise.sets.length > 1 ? () => extras.onRemoveSet(exercise.slotId, set.setId) : undefined}
@@ -789,13 +808,15 @@ function SessionProgress({ session, profile, history, onPause, focus, saving, on
   );
 }
 
-function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, setCount, setNumber, unit, increment, weights, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
+function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, repeat, busyControl, setCount, setNumber, unit, increment, weights, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
   set: LoggedSet;
   session: WorkoutSession;
   pendingKey: string;
   focus: boolean;
   saving: boolean;
   blockRepeat: boolean;
+  repeat?: ReturnType<typeof repeatValues>;
+  busyControl?: React.ReactNode;
   setCount: number;
   setNumber: number;
   unit: 'lb' | 'kg';
@@ -836,6 +857,14 @@ function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, setCount
     );
   }
 
+  function quickRepeat() {
+    if (!repeat || saving || disabled || blockRepeat) return;
+    const conflict = (edit.load !== undefined && edit.load !== repeat.load) ||
+      (edit.reps !== undefined && edit.reps !== repeat.reps);
+    if (conflict && !window.confirm(`Replace the weight and reps you entered with ${repeat.load} ${unit} × ${repeat.reps}?`)) return;
+    update({ ...edit, ...repeat });
+  }
+
   const problem = setInputProblem(load, reps);
   const canLog = !disabled && load !== '' && reps !== '' && problem === null;
   return (
@@ -852,9 +881,17 @@ function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, setCount
         <Stepper large={large} label="Achieved reps" value={reps} step={1} onChange={setReps} />
         <label className="text-xs uppercase font-bold text-muted">RIR<select disabled={set.customMode === 'failure'} value={set.customMode === 'failure' ? 0 : rir} onChange={(event) => setRir(Number(event.target.value))} className="block mt-1 min-h-10 bg-surface border border-line rounded-xl px-2 text-xs text-accent-ink disabled:opacity-60"><option value={0}>0</option><option value={1}>1</option><option value={2}>2</option><option value={3}>3+</option></select></label>
       </div>
-      {onPlates && load !== '' && Number(load) > 0 && (
-        <button type="button" onClick={() => onPlates(Number(load))} className="mt-2 min-h-9 rounded-xl bg-sunk px-3 text-xs font-bold text-accent-ink">Plates for {Number(load)} {unit}</button>
-      )}
+      <div className="set-shortcuts">
+        {repeat && !disabled && (
+          <button type="button" disabled={blockRepeat} onClick={quickRepeat} className="set-shortcut">
+            Quick repeat · {repeat.load} {unit} × {repeat.reps}
+          </button>
+        )}
+        {busyControl}
+        {onPlates && load !== '' && Number(load) > 0 && (
+          <button type="button" onClick={() => onPlates(Number(load))} className="set-shortcut">Plates for {Number(load)} {unit}</button>
+        )}
+      </div>
       {problem && <p role="alert" className="mt-2 text-xs font-bold text-bad">{problem}</p>}
       {atRisk && <p className="mt-2 text-xs text-bad" role="alert">This edit could not be stored on this device. Log it before leaving.</p>}
       {Object.values(edit).some(value => value !== undefined) && (

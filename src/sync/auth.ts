@@ -1,3 +1,4 @@
+import { readLock } from '../lib/lock';
 import type { CloudConfig } from './cloud';
 
 /** A Supabase Auth session. Device-local, outside IndexedDB and backups, like the pairing code. */
@@ -10,7 +11,8 @@ export interface AuthSession {
   email?: string;
 }
 
-const KEY = 'jnt2_auth_session';
+export const SESSION_KEY = 'jnt2_auth_session';
+const PENDING_KEY = 'jnt2_pending_activity_signin';
 const REFRESH_MARGIN_MS = 60_000;
 
 function decodeJwt(token: string): Record<string, unknown> | null {
@@ -45,24 +47,59 @@ export function parseAuthHash(hash: string, now: number): { session: AuthSession
   return { session, error: null };
 }
 
-export function loadSession(): AuthSession | null {
+/** A legacy session belongs only to the lifter already using this phone at startup.
+ * Never assign it to somebody selected later in the profile chooser. */
+export type ActivityLogin = { profileId: string; session: AuthSession };
+
+export function loadLogin(): ActivityLogin | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<AuthSession> | null;
-    if (!raw || typeof raw.accessToken !== 'string' || typeof raw.refreshToken !== 'string' || typeof raw.userId !== 'string' || typeof raw.expiresAt !== 'number') return null;
-    return raw as AuthSession;
+    const profileId = readLock();
+    const raw = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null') as (Partial<AuthSession> & { profileId?: unknown }) | null;
+    if (!raw || typeof raw.accessToken !== 'string' || typeof raw.refreshToken !== 'string' || typeof raw.userId !== 'string' || !raw.userId || !Number.isFinite(raw.expiresAt)) return null;
+    const legacy = raw.profileId === undefined;
+    const owner = legacy ? localStorage.getItem('jnt2_sync_profile') : raw.profileId;
+    if (!profileId || (legacy ? owner !== null && owner !== profileId : owner !== profileId)) {
+      // In particular, don't let automatic locking of a single profile claim
+      // this login on the next page load.
+      saveLogin(null);
+      return null;
+    }
+    const login = { profileId, session: raw as AuthSession };
+    if (legacy) saveLogin(login);
+    return login;
   } catch { return null; }
 }
-export function saveSession(session: AuthSession | null): void {
-  try { if (session) localStorage.setItem(KEY, JSON.stringify(session)); else localStorage.removeItem(KEY); } catch { /* signed in for this visit only */ }
+
+export function saveLogin(login: ActivityLogin | null): void {
+  try {
+    if (login) localStorage.setItem(SESSION_KEY, JSON.stringify({ ...login.session, profileId: login.profileId }));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch { /* signed in for this visit only */ }
 }
 
-/** Picks up a magic-link redirect, stores it, and cleans the URL. Call once at startup. */
-export function consumeAuthRedirect(now = Date.now()): { session: AuthSession | null; error: string | null } {
-  if (typeof location === 'undefined' || !/access_token=|error_description=|error=/.test(location.hash)) return { session: null, error: null };
-  const result = parseAuthHash(location.hash, now);
-  if (result.session) saveSession(result.session);
-  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* the hash is harmless */ }
-  return result;
+export function pendingSignIn(profileId?: string, email?: string): void {
+  try {
+    if (profileId && email) localStorage.setItem(PENDING_KEY, JSON.stringify({ profileId, email: email.trim().toLowerCase() }));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch { /* Entering the code in the original app still works. */ }
+}
+
+/** A link may have been opened after a different lifter took over the phone. */
+export function consumeAuthRedirect(now = Date.now()): string | null {
+  if (typeof location === 'undefined' || !/access_token=|error_description=|error=/.test(location.hash)) return null;
+  const { session, error } = parseAuthHash(location.hash, now);
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* no history API */ }
+  if (!session) return error;
+  const profileId = readLock();
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null');
+    if (profileId && session.email && pending?.profileId === profileId && pending.email === session.email.trim().toLowerCase()) {
+      saveLogin({ profileId, session });
+      pendingSignIn();
+      return null;
+    }
+  } catch { /* mismatched or unavailable device state */ }
+  return 'Enter your email code in Activity on the phone that requested it.';
 }
 
 function headers(config: CloudConfig, token?: string): Record<string, string> {
@@ -111,7 +148,7 @@ export async function verifyEmailCode(config: CloudConfig, email: string, code: 
 export async function freshSession(config: CloudConfig, session: AuthSession, now = Date.now(), fetchImpl: typeof fetch = fetch): Promise<AuthSession | null> {
   if (session.expiresAt - now > REFRESH_MARGIN_MS) return session;
   const response = await fetchImpl(`${config.url}/auth/v1/token?grant_type=refresh_token`, {
-    method: 'POST', headers: headers(config), body: JSON.stringify({ refresh_token: session.refreshToken }),
+    method: 'POST', headers: headers(config), body: JSON.stringify({ refresh_token: session.refreshToken }), signal: AbortSignal.timeout(20_000),
   });
   if (response.status === 400 || response.status === 401) return null;
   if (!response.ok) throw new Error(`Could not refresh the sign-in (${response.status}).`);
