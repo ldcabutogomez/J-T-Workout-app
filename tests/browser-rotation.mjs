@@ -17,6 +17,16 @@ const fixtures = '/rotation-fixture';
 const code = 'ABCDE23456';
 const errors = [];
 const snapshots = new Map();
+const pushes = [];
+let holdNext = false;
+let stalled;
+async function expectUpload(test) {
+  for (let i = 0; i < 130; i++) {
+    if (test()) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail('Expected a synthetic upload before timeout');
+}
 const started = Date.parse('2026-12-28T14:00:00Z');
 let server;
 let browser;
@@ -52,6 +62,12 @@ async function phone(origin, id, name, width) {
         const row = body.p_snapshot;
         if (body.p_device !== device || row.deviceId !== device || row.profileId !== id) errors.push('Unexpected owner');
         if (/Private|exercises|sessionId|actualReps|prescribedReps|slotId/.test(JSON.stringify(row))) errors.push('Private data in snapshot');
+        pushes.push(row);
+        if (holdNext && id === 'a') {
+          holdNext = false;
+          stalled = route;
+          return;
+        }
         snapshots.set(id, row);
         return route.fulfill({ json: null });
       }
@@ -99,7 +115,8 @@ try {
     ? { args: ['--proxy-server=' + proxy, '--proxy-bypass-list=127.0.0.1'] }
     : { proxy: { server: proxy, bypass: '127.0.0.1' } });
   const [a, b] = await Promise.all([phone(origin, 'a', 'Jordan', 390), phone(origin, 'b', 'Taylor', 320)]);
-  const advance = seconds => Promise.all([a, b].map(page => page.clock.setFixedTime(new Date(started + seconds * 1000))));
+  // Simulate phones twelve seconds apart. A set on A now precedes B’s join on B’s clock.
+  const advance = seconds => Promise.all([a, b].map((page, i) => page.clock.setFixedTime(new Date(started + (seconds + 12 * i) * 1000))));
   for (const [page, name] of [[a, 'Taylor'], [b, 'Jordan']]) {
     const card = live(page);
     await card.getByText(name, { exact: true }).waitFor();
@@ -120,6 +137,16 @@ try {
   await b.locator('.train-together').getByText('Jordan’s turn').waitFor();
   assert.ok(await b.locator('.train-together').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   console.log('PASS paired live cards and opt-in on both phones');
+
+  await tap(a, 'Pass turn');
+  await Promise.all([turn(a, 'partner'), turn(b, 'you')]);
+  assert.equal(snapshots.get('a').progress.done, 0);
+  assert.ok(await a.locator('.train-together').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await tap(a, 'Undo pass');
+  await Promise.all([turn(a, 'you'), turn(b, 'partner')]);
+  assert.equal(snapshots.get('a').progress.done, 0);
+  assert.equal(snapshots.get('b').progress.done, 0);
+  console.log('PASS manual pass and undo leave both set logs unchanged');
 
   // Abort a draft write. No handoff should reach the other phone until the retry commits.
   await advance(2);
@@ -147,7 +174,7 @@ try {
   await log(b);
   await Promise.all([turn(a, 'you'), turn(b, 'partner')]);
   assert.equal(snapshots.get('b').progress.done, 1);
-  assert.equal(snapshots.get('b').progress.rotation.lastSetAt, started + 3000);
+  assert.equal(snapshots.get('b').progress.rotation.lastSetAt, started + 15000);
   console.log('PASS failed local write, retry and alternating committed sets');
 
   await advance(4);
@@ -176,8 +203,43 @@ try {
     await page.getByRole('button', { name: 'Join Train Together' }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('jnt2_train_together')), null);
   }
-  assert.deepEqual(errors, []);
   console.log('PASS pause, partner progress, resume and independent leave');
+
+  const stale = await a.context().newPage();
+  await stale.goto(origin);
+  await tap(stale, 'Together');
+  await live(stale).waitFor();
+  await tap(stale, 'Today');
+  await stale.waitForTimeout(1800);
+  await a.bringToFront();
+  const online = page => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  holdNext = true;
+  await online(a);
+  await expectUpload(() => stalled);
+  await advance(8);
+  await log(a);
+  await online(a);
+  await expectUpload(() => snapshots.get('a').progress.done === 2);
+  await stalled.abort().catch(() => {});
+  pushes.length = 0;
+  await stale.bringToFront();
+  await online(stale);
+  await expectUpload(() => pushes.some(row => row.profileId === 'a'));
+  assert.ok(pushes.filter(row => row.profileId === 'a').every(row => row.progress.done === 2));
+  console.log('PASS stalled upload retries latest committed set and stale tab cannot rewind progress');
+
+  await a.bringToFront();
+  await tap(a, 'Together');
+  a.once('dialog', dialog => dialog.accept());
+  await tap(a, 'Unlink');
+  await a.waitForFunction(() => !localStorage.getItem('jnt2_pair_code'));
+  pushes.length = 0;
+  await stale.bringToFront();
+  await online(stale);
+  await stale.waitForTimeout(1800);
+  assert.equal(pushes.filter(row => row.profileId === 'a').length, 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS unlink stops uploads from an already-open tab');
 } finally {
   await browser?.close();
   await server?.close();

@@ -9,6 +9,11 @@ export interface PartnerPlan {
   proposedAt?: number;
   /** The proposed workout time being declined, so a new time starts a fresh invitation. */
   declinedAt?: number;
+  canceledAt?: number;
+  /** Proposals have distinct identities even when reusing a canceled time. */
+  proposalId?: string;
+  accepted?: boolean;
+  replaces?: string;
   encouragement?: { text: string; at: number };
 }
 
@@ -32,10 +37,17 @@ function timestamp(value: unknown): value is number {
 
 export function cleanPartnerPlan(input: unknown): PartnerPlan | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
-  const { proposedAt, declinedAt, encouragement } = input as PartnerPlan;
+  const { proposedAt, declinedAt, canceledAt, proposalId, accepted, replaces, encouragement } = input as PartnerPlan;
   const result: PartnerPlan = {};
   if (timestamp(proposedAt)) result.proposedAt = proposedAt;
+  else if (timestamp(canceledAt)) result.canceledAt = canceledAt;
   else if (timestamp(declinedAt)) result.declinedAt = declinedAt;
+  const validId = (id?: string) => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
+  if ((result.proposedAt || result.canceledAt || result.declinedAt) && validId(proposalId)) {
+    result.proposalId = proposalId;
+    if (result.proposedAt && accepted === true) result.accepted = true;
+    if (result.proposedAt && (validId(replaces) || replaces === 'legacy')) result.replaces = replaces;
+  }
   if (encouragement && timestamp(encouragement.at) && typeof encouragement.text === 'string') {
     const text = encouragement.text.trim();
     if (text.length && text.length <= 80 && !/[\x00-\x1f<>]/.test(text)) result.encouragement = { text, at: encouragement.at };
@@ -43,30 +55,64 @@ export function cleanPartnerPlan(input: unknown): PartnerPlan | undefined {
   return result;
 }
 
-function currentPlan(plan: PartnerPlan | undefined, now: number): PartnerPlan {
+export function currentPlan(plan: PartnerPlan | undefined, now: number): PartnerPlan {
   const current = cleanPartnerPlan(plan) ?? {};
   if (current.proposedAt && current.proposedAt <= now) delete current.proposedAt;
   if (current.declinedAt && current.declinedAt <= now) delete current.declinedAt;
+  if (current.canceledAt && current.canceledAt <= now) delete current.canceledAt;
+  if (!current.proposedAt && !current.declinedAt && !current.canceledAt) {
+    delete current.proposalId;
+    delete current.accepted;
+    delete current.replaces;
+  }
   return current;
 }
 
 export type MeetingState =
+  | { kind: 'canceled'; at: number; mine?: never; other?: never }
   | { kind: 'idle'; mine?: never; other?: never }
   | { kind: 'offered' | 'declinedByPartner'; mine: number; other?: never }
   | { kind: 'incoming' | 'declinedByMe'; mine?: never; other: number }
   | { kind: 'confirmed' | 'alternatives'; mine: number; other: number };
 
-/** Each lifter owns one response. Only two matching future times confirm a workout. */
+export function proposeTime(mine: PartnerPlan | undefined, other: PartnerPlan | undefined, at: number, now: number): PartnerPlan {
+  const state = meetingState(mine, other, now);
+  const encouragement = mine?.encouragement;
+  if (state.other === at) {
+    return { proposedAt: at, proposalId: other?.proposalId, accepted: true, encouragement };
+  }
+  const proposalId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  const replaces = state.kind === 'canceled'
+    ? other?.proposalId ?? mine?.proposalId ?? (state.at === at ? 'legacy' : undefined)
+    : state.kind === 'offered' ? mine?.replaces : undefined;
+  return { proposedAt: at, proposalId, replaces, encouragement };
+}
+
+/** A response closes only its proposal. Older clients can still match by time. */
 export function meetingState(mine: PartnerPlan | undefined, other: PartnerPlan | undefined, now: number): MeetingState {
   const local = currentPlan(mine, now);
   const remote = currentPlan(other, now);
   const myTime = local.proposedAt;
   const theirTime = remote.proposedAt;
+  const match = !local.proposalId || !remote.proposalId || local.proposalId === remote.proposalId;
   if (myTime && theirTime) {
-    return { kind: myTime === theirTime ? 'confirmed' : 'alternatives', mine: myTime, other: theirTime };
+    if (local.replaces === (remote.proposalId ?? 'legacy')) return { kind: 'offered', mine: myTime };
+    if (remote.replaces === (local.proposalId ?? 'legacy')) return { kind: 'incoming', other: theirTime };
+    if (myTime === theirTime) {
+      if (match && (!local.proposalId || !remote.proposalId || !!local.accepted !== !!remote.accepted)) {
+        return { kind: 'confirmed', mine: myTime, other: theirTime };
+      }
+      // Simultaneous proposals at one time still need an explicit reply.
+      return local.proposalId! < remote.proposalId! ? { kind: 'incoming', other: theirTime } : { kind: 'offered', mine: myTime };
+    }
+    return { kind: 'alternatives', mine: myTime, other: theirTime };
   }
-  if (myTime) return { kind: remote.declinedAt === myTime ? 'declinedByPartner' : 'offered', mine: myTime };
-  if (theirTime) return { kind: local.declinedAt === theirTime ? 'declinedByMe' : 'incoming', other: theirTime };
+  if (local.canceledAt && (!theirTime || (match && theirTime === local.canceledAt && remote.replaces !== 'legacy')))
+    return { kind: 'canceled', at: local.canceledAt };
+  if (remote.canceledAt && (!myTime || (match && myTime === remote.canceledAt && local.replaces !== 'legacy')))
+    return { kind: 'canceled', at: remote.canceledAt };
+  if (myTime) return { kind: match && remote.declinedAt === myTime ? 'declinedByPartner' : 'offered', mine: myTime };
+  if (theirTime) return { kind: match && local.declinedAt === theirTime ? 'declinedByMe' : 'incoming', other: theirTime };
   return { kind: 'idle' };
 }
 

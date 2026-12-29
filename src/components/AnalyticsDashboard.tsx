@@ -1,3 +1,4 @@
+import type { SessionHighlights } from '../types';
 import { TrainingInsights, StrengthComparison } from './TrainingInsights';
 import { trainingHistory } from '../engine/training';
 import { useMemo, useState } from 'react';
@@ -11,7 +12,7 @@ import {
   e1rmSeries,
   prsByWeek,
   seriesInRange,
-  trendableExercises,
+  movementTrends,
   workoutDurationSeries,
   type ActivityDay,
   type AnalyticsInsight,
@@ -170,22 +171,23 @@ function Insights({ insights }: { insights: AnalyticsInsight[] }) {
   );
 }
 
-export function AnalyticsDashboard({ profile, history, onUpdateProfile }: { profile: UserProfile; history: WorkoutSession[]; onUpdateProfile?: (next: UserProfile) => Promise<boolean> }) {
+export function AnalyticsDashboard({ profile, history, highlights, onUpdateProfile }: { highlights: Map<string, SessionHighlights>; profile: UserProfile; history: WorkoutSession[]; onUpdateProfile?: (next: UserProfile) => Promise<boolean> }) {
   const [range, setRange] = useState<AnalyticsRange>('12w');
   const [exerciseId, setExerciseId] = useState('');
   const day = new Date().toDateString();
   const now = useMemo(() => Date.now(), [history, profile.id, day]);
   const ownHistory = useMemo(() => trainingHistory(history, profile.id, now), [history, profile.id, now]);
-  const summary = useMemo(() => analyticsSummary(history, profile.unit, range, now), [history, profile.unit, range, now]);
+  const summary = useMemo(() => analyticsSummary(history, profile.unit, range, now, highlights), [history, profile.unit, range, now, highlights]);
   const days = useMemo(() => activityDays(history, range, now), [history, range, now]);
-  const insights = useMemo(() => analyticsInsights(history, profile.unit, profile.weeklyGoalSessions ?? 4, range, now), [history, profile.unit, profile.weeklyGoalSessions, range, now]);
-  const options = useMemo(() => trendableExercises(history, profile.unit), [history, profile.unit]);
+  const trends = useMemo(() => movementTrends(history, profile.unit), [history, profile.unit]);
+  const insights = useMemo(() => analyticsInsights(history, profile.unit, profile.weeklyGoalSessions ?? 4, range, now, summary, trends), [history, profile.unit, profile.weeklyGoalSessions, range, now, summary, trends]);
+  const options = trends.options;
   const activeId = options.some((item) => item.id === exerciseId) ? exerciseId : options[0]?.id ?? '';
   const active = options.find((item) => item.id === activeId);
   const activeName = active?.name ?? 'Strength';
   const strength = useMemo(() => activeId ? seriesInRange(e1rmSeries(ownHistory, activeId, profile.unit), ownHistory, range, now) : [], [ownHistory, activeId, profile.unit, range, now]);
   const volume = useMemo(() => analyticsVolumeByWeek(history, profile.unit, range, now), [history, profile.unit, range, now]);
-  const prs = useMemo(() => prsByWeek(history, range, now), [history, range, now]);
+  const prs = useMemo(() => prsByWeek(history, range, now, highlights), [history, range, now, highlights]);
   const duration = useMemo(() => workoutDurationSeries(history, range, now), [history, range, now]);
   const sessions = useMemo(() => analyticsSessions(history, range, now), [history, range, now]);
   const muscleDistribution = useMemo(() => muscleVolumeDistribution(sessions, profile.unit), [sessions, profile.unit]);
@@ -250,7 +252,7 @@ export function AnalyticsDashboard({ profile, history, onUpdateProfile }: { prof
         </div>
       </div>
       <div className="progress-panels chart-panels" id="progress-volume" tabIndex={-1}>
-        <TrendsCard profile={profile} history={history} range={range} now={now} />
+        <TrendsCard unit={profile.unit} volume={volume} prs={prs} duration={duration} sessionCount={sessions.length} />
         <MuscleRadarChart values={muscleDistribution} unit={profile.unit} />
       </div>
       <TrainingInsights history={ownHistory} profile={profile} now={now} onUpdateProfile={onUpdateProfile} />

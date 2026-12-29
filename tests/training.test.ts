@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { accessoryIdeas, cleanTraining, possiblePlateau, strengthBlocks, trainingHistory, weeklyMuscles } from '../src/engine/training';
-import { cleanPartnerPlan, meetingState, parseSharedPlan, partnerMilestones, sharedPlan } from '../src/engine/partnerPlan';
+import { cleanPartnerPlan, proposeTime, meetingState, parseSharedPlan, partnerMilestones, sharedPlan } from '../src/engine/partnerPlan';
 import { snapshotFromHistory, parseSnapshot } from '../src/engine/leaderboard';
 import { clearPairing, pushSnapshot, readPartnerPlan, savePairing, saveSyncProfile, storePartnerPlan } from '../src/sync/cloud';
 import { pullMembers, upsertMember } from '../src/sync/community';
@@ -211,14 +211,14 @@ test('consent and plans are scoped to one linked phone and owner. Unlink, quota 
   assert.equal(sent.pair.declinedAt, day(25));
   assert.equal(sent.pair.proposedAt, undefined);
   saveSyncProfile('other');
-  assert.equal((await push()).pair, undefined);
-  assert.equal((await push(replySnapshot)).pair, undefined);
+  await assert.rejects(push(), /Partner link changed/);
+  await assert.rejects(push(replySnapshot), /Partner link changed/);
   savePairing(code, owner.id);
   assert.equal(readPartnerPlan(code, owner.id), undefined);
   assert.ok(storePartnerPlan(code, owner.id, optIn));
   clearPairing();
   assert.equal(readPartnerPlan(code, owner.id), undefined);
-  assert.equal((await push()).pair, undefined);
+  await assert.rejects(push(), /Partner link changed/);
 });
 
 test('when a partner recap nears the storage cap, preserve the plan and leave out the thumbnail', () => {
@@ -226,4 +226,29 @@ test('when a partner recap nears the storage cap, preserve the plan and leave ou
   const snapshot = snapshotFromHistory(lifter, [row(1)], now, 'phone', { pair: {} });
   assert.equal(snapshot.pair?.current.workouts, 1);
   assert.equal(snapshot.avatar?.thumb, undefined);
+});
+
+test('cancellation closes a specific proposal and a same-time invitation needs a fresh acceptance', () => {
+  const at = Date.now() + 86400000;
+  const now = at - 86400000;
+  const offer = proposeTime({}, {}, at, now);
+  const accept = proposeTime({}, offer, at, now);
+  assert.equal(meetingState(offer, accept, now).kind, 'confirmed');
+  assert.equal(accept.proposalId, offer.proposalId);
+  for (const [mine, other] of [[offer, accept], [accept, offer]]) {
+    const canceled = { canceledAt: at, proposalId: mine.proposalId };
+    assert.equal(meetingState(canceled, other, now).kind, 'canceled');
+    assert.equal(meetingState(other, canceled, now).kind, 'canceled');
+    const alternate = proposeTime(canceled, other, at + 60000, now);
+    assert.equal(meetingState(alternate, other, now).kind, 'offered');
+    assert.equal(meetingState(other, alternate, now).kind, 'incoming');
+    const reoffer = proposeTime(alternate, other, at, now);
+    assert.notEqual(reoffer.proposalId, mine.proposalId);
+    assert.equal(meetingState(reoffer, other, now).kind, 'offered');
+    assert.equal(meetingState(other, reoffer, now).kind, 'incoming');
+    const reply = proposeTime(other, reoffer, at, now);
+    assert.equal(meetingState(reoffer, reply, now).kind, 'confirmed');
+    assert.equal(meetingState(reply, reoffer, now).kind, 'confirmed');
+    assert.equal(meetingState(canceled, reoffer, now).kind, 'incoming');
+  }
 });

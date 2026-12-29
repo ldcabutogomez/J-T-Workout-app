@@ -4,7 +4,47 @@ import type { WorkoutSession } from '../types';
 import { workoutFlow } from '../engine/workoutFlow';
 
 type Selection = { slotId?: string; review?: string };
-type Jump = { manual: boolean; review?: string };
+type Jump = { manual: boolean; review?: string; restore?: boolean };
+
+function currentTarget(review?: string) {
+  const log = document.querySelector('.session-log');
+  return review
+    ? Array.from(log?.querySelectorAll<HTMLElement>('[data-date]') ?? []).find(el => el.dataset.date === review)
+    : log?.querySelector<HTMLElement>('[data-current="true"], .workout-finished');
+}
+
+/** Use the visible viewport. The dock changes height in landscape and the keyboard can shrink it further. */
+function reveal(target: HTMLElement, focus: boolean, instant: boolean) {
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop ?? 0;
+  const dock = document.querySelector('.coast-dock')?.getBoundingClientRect().top ?? innerHeight;
+  const lower = Math.min(top + (viewport?.height ?? innerHeight), dock) - 16;
+  const header = document.querySelector('.coast-top')?.getBoundingClientRect().bottom ?? 0;
+  const stats = document.querySelector<HTMLElement>('.session-stats');
+  const sticky = stats && getComputedStyle(stats).position === 'sticky' ? stats.offsetHeight + 4 : 0;
+  const upper = Math.max(top, header + sticky) + 8;
+  if (upper >= lower) return;
+  const rect = target.getBoundingClientRect();
+  let start = rect.top, end = rect.bottom;
+  if (end - start > lower - upper) {
+    // Prefer the entry row and Log set together. With a keyboard, protect the edited input.
+    const action = target.querySelector('[data-log-set]')?.getBoundingClientRect();
+    const input = target.querySelector('.set-inputs input[type="number"]')?.getBoundingClientRect();
+    const active = target.contains(document.activeElement) && document.activeElement?.matches('input, select')
+      ? document.activeElement.getBoundingClientRect() : undefined;
+    if (action && input) {
+      start = input.top;
+      end = action.bottom;
+      if (end - start > lower - upper) {
+        start = (active ?? action).top;
+        end = (active ?? action).bottom;
+      }
+    } else end = start;
+  }
+  const offset = focus ? Math.min(start - upper, end - lower) : (start + end - upper - lower) / 2;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: Math.max(0, window.scrollY + offset), behavior: instant || reduced ? 'instant' : 'smooth' });
+}
 
 // A cursor is local to this tab and session,
 // independent of set completion and of each lifter's saved exercise order.
@@ -42,16 +82,18 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
     const timeout = window.setTimeout(() => setAdvancing(false), 350);
     return () => window.clearTimeout(timeout);
   }, [advancing]);
-  const [jump, setJump] = useState<Jump>();
+  const [jump, setJump] = useState<Jump | undefined>(() =>
+    selection.slotId && !focus ? { manual: false, restore: true } : undefined);
   const intent = useRef(0);
   const committing = useRef(new Set<string>());
   // Keep the customization sheet mounted when it starts a workout, but
   // never carry a selection or a queued jump into another draft.
   if (scope !== cursorKey) {
     setScope(cursorKey);
-    setSelection(readCursor());
+    const stored = readCursor();
+    setSelection(stored);
     setDeferred(readDeferred());
-    setJump(undefined);
+    setJump(stored.slotId && !focus ? { manual: false, restore: true } : undefined);
     setOpen(false);
   }
   const flow = session && workoutFlow(session, selection.slotId, deferred);
@@ -101,32 +143,46 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
   useEffect(() => {
     if (!jump || open) return;
     const frame = requestAnimationFrame(() => {
-      const log = document.querySelector('.session-log');
-      const target = jump.review
-        ? Array.from(log?.querySelectorAll<HTMLElement>('[data-date]') ?? []).find(el => el.dataset.date === jump.review)
-        : log?.querySelector<HTMLElement>('[data-current="true"], .workout-finished');
+      const target = currentTarget(jump.review);
       if (target) {
-        // A lifter may have already tapped into this set while the scroll
-        // was waiting for a frame. Keep the keyboard and input focus there.
+        // Restoring a cursor should neither open the keyboard nor steal input focus.
         if (jump.manual && !target.contains(document.activeElement)) target.focus({ preventScroll: true });
-        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        const behavior = reduced ? 'instant' : 'smooth';
-        if (focus) {
-          // On a short screen align the entry controls above the bottom dock.
-          // On taller screens keep the whole overview and timer visible.
-          const dock = document.querySelector('.coast-dock')?.getBoundingClientRect().top ?? innerHeight;
-          const header = document.querySelector('.coast-top')?.getBoundingClientRect().height ?? 0;
-          const rect = target.getBoundingClientRect();
-          const offset = Math.min(rect.top - header - 8, rect.bottom - dock + 12);
-          window.scrollTo({ top: Math.max(0, window.scrollY + offset), behavior });
-        } else {
-          target.scrollIntoView({ block: 'center', behavior });
-        }
+        reveal(target, focus, !!jump.restore);
       }
       setJump(undefined);
     });
     return () => cancelAnimationFrame(frame);
   }, [jump, open, focus]);
+
+  useEffect(() => {
+    if (!active || paused || open) return;
+    let frame = 0;
+    let previousWidth = window.innerWidth;
+    const resize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const target = currentTarget(selection.review);
+        const rotated = previousWidth !== window.innerWidth;
+        previousWidth = window.innerWidth;
+        if (!target || document.querySelector('[role="dialog"]')) return;
+        // Mobile browser bars also resize the viewport when scrolling. Leave
+        // a lifter reviewing a different exercise or taking notes in place.
+        if (!rotated && !target.contains(document.activeElement)) {
+          const rect = target.getBoundingClientRect();
+          if (rect.bottom <= 0 || rect.top >= innerHeight) return;
+        }
+        if (document.activeElement?.matches('textarea,input,select') && !target.contains(document.activeElement)) return;
+        reveal(target, focus, true);
+      });
+    };
+    window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize', resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
+    };
+  }, [active, paused, open, selection.review, focus]);
 
   function select(slotId: string) {
     intent.current++;
@@ -155,6 +211,7 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
     if (committing.current.has(key)) return;
     committing.current.add(key);
     const request = ++intent.current;
+    const keyboard = !!document.activeElement?.matches('.log-set button:focus-visible');
     try {
       if (!await operation() || request !== intent.current) return;
     } finally {
@@ -162,7 +219,7 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
     }
     setSelection(advance && session && pairedWith(session, slotId) ? {} : { slotId });
     if (advance && focus) setAdvancing(true);
-    if (advance && (focus || autoAdvance) && !session?.isEditingCompleted) setJump({ manual: false });
+    if (advance && (focus || autoAdvance || keyboard) && !session?.isEditingCompleted) setJump({ manual: keyboard });
   }
 
   return {

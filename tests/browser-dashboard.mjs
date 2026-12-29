@@ -60,7 +60,7 @@ try {
     const cache = await caches.open((await caches.keys()).find(key => key.startsWith('jnt2-app-')));
     return (await cache.keys()).map(entry => new URL(entry.url).pathname);
   });
-  for (const asset of ['inter-latin-', 'female-front.png', 'female-back.png', 'male-front.png', 'male-back.png']) {
+  for (const asset of ['inter-latin-', 'female-front.webp', 'female-back.webp', 'male-front.webp', 'male-back.webp']) {
     assert.ok(cached.some(path => path.includes(asset)), asset);
   }
   // WebKit's simulated offline mode can block service worker navigations too.

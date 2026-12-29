@@ -84,7 +84,7 @@ interface PushResult {
   trainDays?: number[];
   tz?: string;
 }
-export async function callPush(config: CloudConfig, body: unknown, fetchImpl: typeof fetch = fetch): Promise<PushResult> {
+export async function callPush(config: CloudConfig, body: unknown, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<PushResult> {
   const response = await fetchImpl(`${config.url}/functions/v1/push-api`, {
     method: 'POST',
     headers: {
@@ -93,7 +93,7 @@ export async function callPush(config: CloudConfig, body: unknown, fetchImpl: ty
       ...(config.anonKey.startsWith('eyJ') ? { Authorization: `Bearer ${config.anonKey}` } : {}),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     keepalive: true,
   });
   if (!response.ok) {
@@ -108,6 +108,8 @@ export async function callPush(config: CloudConfig, body: unknown, fetchImpl: ty
 }
 
 export interface PushContext {
+  current?: () => boolean;
+  signal?: AbortSignal;
   config: CloudConfig;
   code: string;
   deviceId: string;
@@ -142,19 +144,20 @@ export async function phoneSubscription(mode: 'check' | 'repair' | 'enable'): Pr
 }
 
 export async function saveSubscription(ctx: PushContext, settings: PushSettings, subscription: PushSubscription, fetchImpl: typeof fetch = fetch) {
+  if (ctx.current && !ctx.current()) throw new Error('Partner link changed.');
   await callPush(ctx.config, {
     action: 'save', code: ctx.code, device: ctx.deviceId, subscription: subscription.toJSON(),
     settings: { tz: timeZone(), reminderTime: settings.reminderTime, trainDays: ctx.trainDays, prefs: settings.prefs },
-  }, fetchImpl);
+  }, fetchImpl, ctx.signal);
 }
 
 export async function checkPartnerRegistration(ctx: PushContext, local: PushSettings) {
   if (pushSupport() !== 'ready' || Notification.permission !== 'granted') return { settings: local, connected: false };
   const subscription = await phoneSubscription(local.enabled ? 'repair' : 'check');
-  if (!subscription) return { settings: local, connected: false };
+  if (!subscription || (ctx.current && !ctx.current())) return { settings: local, connected: false };
   const result = await callPush(ctx.config, {
     action: 'status', code: ctx.code, device: ctx.deviceId, endpoint: subscription.endpoint, keys: subscription.toJSON().keys,
-  });
+  }, fetch, ctx.signal);
   if (!result.registered && !local.enabled) return { settings: local, connected: false };
   // An existing, verified endpoint can also restore choices if local preferences were lost.
   const settings = local.enabled ? local : {
@@ -175,8 +178,8 @@ export async function disablePush(ctx: Pick<PushContext, 'config' | 'code' | 'de
 
 export async function testPartnerPush(ctx: PushContext) {
   const subscription = await phoneSubscription('check');
-  if (!subscription) return 'missing';
-  const result = await callPush(ctx.config, { action: 'test', code: ctx.code, device: ctx.deviceId, endpoint: subscription.endpoint });
+  if (!subscription || (ctx.current && !ctx.current())) return 'missing';
+  const result = await callPush(ctx.config, { action: 'test', code: ctx.code, device: ctx.deviceId, endpoint: subscription.endpoint }, fetch, ctx.signal);
   return result.status;
 }
 

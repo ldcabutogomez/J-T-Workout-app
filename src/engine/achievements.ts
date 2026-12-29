@@ -1,7 +1,7 @@
 import type { SessionHighlights, SessionResult, UnlockedBadge, WeightUnit, WorkoutSession } from '../types';
 import { isLowerAccessory } from '../program/extraCatalog';
 import { historyLabel } from './extras';
-import { findAllComparableResults, isVerifiedCycleComplete } from './encouragement';
+import { findAllComparableResults, indexComparableResults, isVerifiedCycleComplete } from './encouragement';
 import { countsTowardStats, meetsGoal, validCompleted, weekStart, weeklyCounts } from './sessionValidity';
 
 export { weekStart };
@@ -143,6 +143,10 @@ export interface WorkoutHighlights extends SessionHighlights {
 }
 
 export function computeHighlights(session: WorkoutSession, history: WorkoutSession[]): WorkoutHighlights {
+  return sessionHighlights(session, findAllComparableResults(session, history));
+}
+
+function sessionHighlights(session: WorkoutSession, results: SessionResult[]): WorkoutHighlights {
   const accessories = session.workoutKind === 'custom' ? [] : session.exercises
     .filter((exercise) => exercise.isExtra && isLowerAccessory(exercise.exerciseId))
     .map((exercise) => ({
@@ -153,7 +157,7 @@ export function computeHighlights(session: WorkoutSession, history: WorkoutSessi
     .filter((item) => item.sets.length > 0);
   return {
     ...(accessories.length ? { accessories } : {}),
-    results: findAllComparableResults(session, history),
+    results,
     totalVolume: computeTotalVolume(session),
     setsCompleted: countCompletedSets(session),
     durationMs: loggedDurationMs(session),
@@ -166,7 +170,8 @@ export function computeHighlights(session: WorkoutSession, history: WorkoutSessi
  */
 export function deriveHighlights(history: WorkoutSession[]): Map<string, SessionHighlights> {
   const counted = history.filter(countsTowardStats);
-  return new Map(counted.map((session) => [session.sessionId, computeHighlights(session, counted)]));
+  const results = indexComparableResults(counted);
+  return new Map(counted.map((session) => [session.sessionId, sessionHighlights(session, results.get(session.sessionId)!)]));
 }
 
 export const countResults = (results: SessionResult[], kind: SessionResult['kind']) =>

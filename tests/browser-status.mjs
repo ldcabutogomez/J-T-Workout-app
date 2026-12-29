@@ -5,7 +5,7 @@ import { register } from 'tsx/esm/api';
 import { preview } from 'vite';
 
 register();
-const { profile } = await import('./helpers.ts');
+const { profile, completeSession } = await import('./helpers.ts');
 const server = await preview({ configFile: false, build: { outDir: process.env.JNT2_TEST_DIST || 'dist' }, preview: { host: '127.0.0.1', port: 0 } });
 const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
 let browser;
@@ -23,19 +23,24 @@ try {
     }
     return route.continue();
   });
-  await context.addInitScript(owner => {
+  const owner = profile({ id: 'status-lifter', name: 'Avery', gender: 'female', currentDay: 2 });
+  const session = JSON.parse(JSON.stringify(completeSession(owner, 1, 1)));
+  const run = { runId: 'saved-run', profileId: owner.id, startTime: 500, durationSeconds: 250, distanceMeters: 750,
+    distanceUnit: 'km', runType: 'easy', source: 'manual', createdTime: 500, updatedTime: 500 };
+  await context.addInitScript(({ owner, session, run }) => {
     if (location.protocol !== 'http:' || localStorage.getItem('jnt2_locked_profile')) return;
     localStorage.setItem('jnt2_locked_profile', owner.id);
-    const request = indexedDB.open('JackedAndTan2_LocalDB', 3);
+    const request = indexedDB.open('JackedAndTan2_LocalDB', 4);
     request.onupgradeneeded = () => {
       request.result.createObjectStore('profiles', { keyPath: 'id' }).put(owner);
       request.result.createObjectStore('activeSessions', { keyPath: 'profileId' });
-      request.result.createObjectStore('sessions', { keyPath: 'sessionId' });
+      request.result.createObjectStore('sessions', { keyPath: 'sessionId' }).put(session);
       request.result.createObjectStore('demoSessions', { keyPath: 'sessionId' });
-      request.result.createObjectStore('runs', { keyPath: 'runId' });
+      request.result.createObjectStore('runs', { keyPath: 'runId' }).put(run);
+      request.result.createObjectStore('scheduleRecovery');
     };
     request.onsuccess = () => request.result.close();
-  }, profile({ id: 'status-lifter', name: 'Avery', gender: 'female' }));
+  }, { owner, session, run });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   const button = name => page.getByRole('button', { name, exact: true });
@@ -48,8 +53,36 @@ try {
   await page.goto(origin);
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await page.waitForFunction(() => navigator.serviceWorker.controller != null);
+  await button('Settings').waitFor();
+  const migrated = await page.evaluate(id => new Promise((resolve, reject) => {
+    const request = indexedDB.open('JackedAndTan2_LocalDB');
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(['sessions', 'runs']);
+      const rows = ['sessions', 'runs'].map(name => tx.objectStore(name).index('owner').getAll(id));
+      tx.oncomplete = () => {
+        db.close();
+        resolve(rows.map(row => row.result));
+      };
+      tx.onabort = () => reject(tx.error);
+    };
+    request.onerror = () => reject(request.error);
+  }), owner.id);
+  assert.deepEqual(migrated, [[session], [run]], 'offline v4 rows survive creation of owner indexes');
+  await page.evaluate(() => {
+    window.fullReads = [];
+    const read = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      if (['sessions', 'runs'].includes(this.name)) window.fullReads.push(this.name);
+      return read.apply(this, args);
+    };
+  });
   await button('Settings').click();
   await card.getByText('All app files cached').waitFor();
+  await card.getByText(/^Readable/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.fullReads), [], 'opening Settings never reads full history');
+  await button('Validate local records').click();
+  await card.getByText(/^Validated/).waitFor();
   assert.equal(await page.evaluate(() => caches.has('jnt2-wallpapers-v1')), false, 'Offline readiness is independent of optional photos');
   await card.getByText(/Up to date/).waitFor();
   const version = (await context.request.get(origin + '/version.json'));
@@ -68,6 +101,12 @@ try {
   await verify(file);
   await card.getByText('Verified against the current records.').waitFor();
   assert.ok(await page.evaluate(() => Number(localStorage.getItem('jnt2_verified_backup')) > 0));
+  await page.getByLabel('Weekly session goal').selectOption('5');
+  await card.getByText(/Changed since verification/).waitFor();
+  assert.equal(await card.getByText('Verified against the current records.').count(), 0);
+  await verify(file);
+  await card.getByText(/records differ from this device/).waitFor();
+  console.log('PASS offline v4 upgrade, indexed history, cheap Settings open and revision-bound verification');
   console.log('PASS installed build, active cache, narrow status, damaged backup and local export verification');
 
   manifest = 'invalid';

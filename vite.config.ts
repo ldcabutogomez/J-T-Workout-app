@@ -24,7 +24,7 @@ function productionServiceWorker(): Plugin {
       // The first workout can start offline before the lifter ever opens the anatomy view.
       const publicFiles = [
         'manifest.webmanifest', 'wallpaper-credits.txt', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
-        'anatomy/female-front.png', 'anatomy/female-back.png', 'anatomy/male-front.png', 'anatomy/male-back.png',
+        'anatomy/female-front.webp', 'anatomy/female-back.webp', 'anatomy/male-front.webp', 'anatomy/male-back.webp',
       ];
       const assets = [...new Set(['./', './index.html', ...publicFiles.map(name => './' + name), ...required])];
       const publicFingerprint = publicFiles.map(name => readFileSync(path.resolve(rootDir, 'public', name)));

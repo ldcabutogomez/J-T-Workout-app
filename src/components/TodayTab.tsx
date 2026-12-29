@@ -8,7 +8,8 @@ import { AccessoryButtons, AccessorySheet } from './AccessorySheet';
 import type { AccessoryChange, LowerId } from '../program/lowerAccessories';
 import { prescriptionSummary } from '../program/prescriptionSummary';
 import { isLowerAccessory } from '../program/extraCatalog';
-import { cleanNote, lastExtraSet } from '../engine/sessionEngine';
+import { noteAtRisk, pendingNoteKey, pendingNoteText, stageNote } from '../lib/pendingNotes';
+import { lastExtraSet } from '../engine/sessionEngine';
 import { dayLabel, groupOfDay } from '../engine/schedule';
 import { historyKey } from '../engine/extras';
 import { AddExerciseSheet } from './AddExerciseSheet';
@@ -19,7 +20,7 @@ import { exerciseSetup, lastSetWeight, stepWeight, type GymProfile } from '../en
 import type { Movement } from '../engine/movementHistory';
 import { PlateCalculatorModal } from './PlateCalculatorModal';
 import { setInputProblem } from '../lib/setInput';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { LoggedExercise, LoggedSet, RunSession, SourceReference, UserProfile, WorkoutSession } from '../types';
 import { getDayPrescription } from '../engine/jnt2Engine';
 import { missingTrainingMaxes } from '../engine/sessionEngine';
@@ -91,8 +92,7 @@ interface TodayTabProps {
   onSwapExercise: (slotId: string, originalExerciseId: string, alternativeId: string) => void;
   onToggleWarmup: (slotId: string, stepId: string) => void;
   /** Save the lifter's note for one exercise, or for the whole workout. */
-  onExerciseNote?: (slotId: string, text: string) => void;
-  onSessionNote?: (text: string) => void;
+  onSaveNotes: () => void;
   onSetVariationTm?: (slotId: string, exerciseId: string, block: 1 | 2, value: number | null) => void;
   onClearLoads?: (slotId: string) => Promise<boolean>;
   coach?: CoachMessage | null;
@@ -138,8 +138,7 @@ export function TodayTab({
   onSetVariationTm,
   onClearLoads,
   onToggleWarmup,
-  onExerciseNote,
-  onSessionNote,
+  onSaveNotes,
   coach,
   onDismissCoach,
   next,
@@ -429,7 +428,7 @@ export function TodayTab({
             {isSetupSpecific(exercise.loadNotation) && ' · Match the previous machine setup.'}
             {prior && <span className="block">Last set · {prior.load} {activeSession.settingsSnapshot.unit} × {prior.reps}</span>}
           </p>;
-        const note = onExerciseNote && <NoteField label="Exercise note" value={exercise.userNote ?? ''} onSave={(text) => onExerciseNote(exercise.slotId, text)} />;
+        const note = <NoteField key={pendingNoteKey(activeSession, exercise)} session={activeSession} exercise={exercise} onSave={onSaveNotes} />;
         return (
         <section key={inputKey} tabIndex={-1} data-date={exercise.slotId} {...(focus ? {} : bindExerciseDrag(exercise.slotId))} style={{ transform: exerciseDrag?.key === exercise.slotId ? `translate(${exerciseDrag.dx}px, ${exerciseDrag.dy}px)` : undefined, zIndex: exerciseDrag?.key === exercise.slotId ? 45 : undefined, pointerEvents: exerciseDrag?.key === exercise.slotId ? 'none' : undefined } as React.CSSProperties} className={`exercise-card ${isActive ? 'exercise-card-active' : ''} ${exercise.manualLoadDecisionPending ? 'exercise-card-alert' : ''} ${exerciseDrag?.overDate === exercise.slotId ? 'ring-2 ring-accent' : ''}`}>
           {focused && step ? (
@@ -499,7 +498,7 @@ export function TodayTab({
             const editKey = pendingSetKey(activeSession, exercise, set);
             return <SetRow
               key={JSON.stringify([set.setId, editKey, loadResets[exercise.slotId]])}
-              pendingKey={editKey} session={activeSession} focus={focused} saving={saving}
+              exerciseName={exercise.exerciseName} pendingKey={editKey} session={activeSession} focus={focused} saving={saving}
               blockRepeat={focused && navigation.advancing}
               repeat={activeSession.isEditingCompleted ? undefined : repeatValues(exercise, index)}
               busyControl={isActive && step?.set === set && !step.decision && busyControl}
@@ -554,7 +553,7 @@ export function TodayTab({
         <button type="button" onClick={() => setAddOpen(true)} className="btn-secondary w-full">Add exercise</button>
       )}
 
-      {onSessionNote && <section className="card p-4"><NoteField label="Workout note" value={activeSession.note ?? ''} onSave={onSessionNote} /></section>}
+      <section className="card p-4"><NoteField key={pendingNoteKey(activeSession)} session={activeSession} onSave={onSaveNotes} /></section>
 
       <section className="grid grid-cols-3 gap-2">
         <button onClick={onDiscardActiveWorkout} className="min-h-12 bg-surface border border-line rounded-2xl text-xs font-bold text-bad">Discard draft</button>
@@ -685,38 +684,38 @@ function ExerciseSwap({ slot, week, day, settings, history, siblings = [], locke
   );
 }
 
-/** A note the lifter writes for themselves: technique cues, pain, equipment. Saved when the field is left. */
-function NoteField({ label, value, onSave }: { label: string; value: string; onSave: (text: string) => void }) {
-  const [text, setText] = useState(value);
-  const typing = useRef(false);
-  const submitted = useRef<string | null>(null);
+function NoteField({ session, exercise, onSave }: {
+  session: WorkoutSession; exercise?: LoggedExercise; onSave: () => void;
+}) {
+  const label = exercise ? 'Exercise note' : 'Workout note';
+  const value = (exercise ? exercise.userNote : session.note) ?? '';
+  const key = pendingNoteKey(session, exercise);
+  const [text, setText] = useState(() => pendingNoteText(session, exercise) ?? value);
+  const [failed, setFailed] = useState(() => noteAtRisk(key));
+  const atRisk = failed && text !== value;
+  const pending = pendingNoteText(session, exercise) !== undefined;
   useEffect(() => {
-    // A slower save may finish after the lifter has already resumed editing this note.
-    if (submitted.current === value) submitted.current = null;
-    if (!typing.current && submitted.current === null) setText(value);
-  }, [value]);
+    if (!pending && !atRisk) setText(value);
+  }, [value, pending, atRisk]);
   return (
-    <details open={value.length > 0} className="group">
-      <summary className="flex min-h-9 cursor-pointer items-center text-xs font-bold uppercase tracking-wider text-muted">{text !== value ? `${label} (unsaved)` : value ? `${label} (saved)` : `Add ${label.toLowerCase()}`}</summary>
+    <details open={!!value || pending || atRisk} className="group">
+      <summary className="flex min-h-9 cursor-pointer items-center text-xs font-bold uppercase tracking-wider text-muted">{pending || atRisk ? `${label} (unsaved)` : value ? `${label} (saved)` : `Add ${label.toLowerCase()}`}</summary>
       <textarea
         aria-label={label}
         value={text}
         maxLength={500}
         rows={2}
-        onChange={(event) => { typing.current = true; setText(event.target.value); }}
-        onBlur={() => {
-          if (!typing.current) return;
-          typing.current = false;
-          const cleaned = cleanNote(text);
-          const next = cleaned.trim() ? cleaned : '';
-          setText(next);
-          if (next === (submitted.current ?? value)) return;
-          submitted.current = next;
-          onSave(next);
+        onChange={event => {
+          setText(event.target.value);
+          setFailed(!stageNote(session, exercise, event.target.value));
         }}
+        onBlur={onSave}
         placeholder="Technique, pain, equipment, how it felt…"
         className="field mt-1 min-h-16 py-2 text-sm"
       />
+      {atRisk && <p role="alert" className="text-xs text-bad">{pending
+        ? 'Note recovery is unavailable. Keep this open until the workout saves.'
+        : 'This note changed in another tab. Copy your text before reloading.'}</p>}
     </details>
   );
 }
@@ -814,7 +813,8 @@ function SessionProgress({ session, profile, history, onPause, focus, saving, on
   );
 }
 
-function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, repeat, busyControl, setCount, setNumber, unit, increment, weights, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
+function SetRow({ exerciseName, set, session, pendingKey, focus, saving, blockRepeat, repeat, busyControl, setCount, setNumber, unit, increment, weights, disabled, isCurrent, context, large = false, onPlates, onRemove, extra = false, onLoadChange, onLog, onUndo }: {
+  exerciseName: string;
   set: LoggedSet;
   session: WorkoutSession;
   pendingKey: string;
@@ -874,7 +874,8 @@ function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, repeat, 
   const problem = setInputProblem(load, reps);
   const canLog = !disabled && load !== '' && reps !== '' && problem === null;
   return (
-    <fieldset disabled={saving} tabIndex={-1} data-current={isCurrent} className={`log-set rounded-2xl p-3 border ${isCurrent ? 'bg-paper border-accent/70 ring-1 ring-accent/30' : 'bg-paper/40 border-line/70'} ${disabled ? 'opacity-50' : ''}`}>
+    <fieldset disabled={saving} tabIndex={-1} data-current={isCurrent} data-large={large} className={`log-set rounded-2xl p-3 border ${isCurrent ? 'bg-paper border-accent/70 ring-1 ring-accent/30' : 'bg-paper/40 border-line/70'} ${disabled ? 'opacity-50' : ''}`}>
+      <legend className="sr-only">{exerciseName} · Set {setNumber} of {setCount}</legend>
       {isCurrent && !focus && <p className="mb-1 text-xs font-black uppercase tracking-wider text-accent-ink">Up next</p>}
       {context && <p className="mb-2 text-xs text-muted">{context}</p>}
       <div className="flex justify-between gap-2 items-center mb-2">
@@ -911,7 +912,7 @@ function SetRow({ set, session, pendingKey, focus, saving, blockRepeat, repeat, 
         <p className="mt-2 text-xs font-semibold text-accent-ink">{set.suggested === 'tm' ? 'Suggested from your training max. Adjust to what you can do today.' : 'Suggested from last time. Adjust to what you can do today.'}</p>
       )}
       <div className="flex gap-2 mt-3">
-        <TapButton grow disabled={!canLog || saving || blockRepeat} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</TapButton>
+        <TapButton data-log-set grow disabled={!canLog || saving || blockRepeat} onClick={() => onLog(Number(reps), Number(load), set.customMode === 'failure' ? 0 : rir)} className={`flex-1 bg-accent disabled:bg-sunk disabled:text-muted text-on-accent rounded-xl font-black uppercase active:scale-[0.98] transition ${large ? 'min-h-16 text-lg' : isCurrent ? 'min-h-12 text-sm' : 'min-h-11 text-xs'}`}>Log set</TapButton>
         {set.isAmrap && <TapButton disabled={saving || blockRepeat || disabled || load === '' || (problem !== null && Number(load) < 0)} onClick={() => onLog(set.prescribedReps, Number(load), rir, true)} className="px-3 min-h-11 bg-sunk rounded-xl text-xs font-bold">Log prescribed reps, no AMRAP</TapButton>}
       </div>
     </fieldset>
@@ -924,7 +925,7 @@ function Stepper({ label, value, step, weights, onChange, large = false }: { lab
     <label htmlFor={inputId} className="text-xs uppercase font-bold text-muted min-w-0">{label}
  <div className={`flex mt-1 ${large ? 'min-h-16' : 'min-h-11'} bg-surface border border-line rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-accent`}>
         <TapButton data-haptic="step" onClick={() => onChange(stepWeight(value, -1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Decrease ${label}`}><Minus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></TapButton>
-        <input id={inputId} type="number" step={weights?.length ? "any" : step} value={value} onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))} className={`w-full min-w-0 bg-transparent text-center font-mono text-ink outline-none ${large ? 'text-2xl font-black' : 'text-sm'}`} />
+        <input id={inputId} type="number" inputMode={label === 'Achieved reps' ? 'numeric' : 'decimal'} step={weights?.length ? "any" : step} value={value} onChange={(event) => onChange(event.target.value === '' ? '' : Number(event.target.value))} className={`w-full min-w-0 bg-transparent text-center font-mono text-ink outline-none ${large ? 'text-2xl font-black' : 'text-sm'}`} />
         <TapButton data-haptic="step" onClick={() => onChange(stepWeight(value, 1, step, weights))} className={`${large ? 'px-4 min-w-14' : 'px-3 min-w-9'} bg-sunk`} aria-label={`Increase ${label}`}><Plus className={large ? 'w-5 h-5' : 'w-3 h-3'} /></TapButton>
       </div>
     </label>

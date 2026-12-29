@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deliver, validEvent, type Alert } from '../supabase/functions/push-api/delivery';
-import { clearPairing, savePairing, storePartnerPlan, readPartnerPlan, sendPlanNotice } from '../src/sync/cloud';
+import { clearPairing, savePairing, storePartnerPlan, readPartnerPlan, sendPlanNotice, planDelivery } from '../src/sync/cloud';
 import { queueWorkoutAlert, flushWorkoutAlerts } from '../src/sync/workoutAlerts';
 import { communityEndpoint, pairedAvatar, pullMembers, upsertMember } from '../src/sync/community';
 import { disablePush } from '../src/sync/push';
@@ -214,4 +214,34 @@ test('latest plan retries only after publication, survives cheer edits, and stop
   clearPairing();
   await publish(first);
   assert.equal(calls.length, 3);
+});
+
+test('edits offline retain invitation until meetup, then report notification availability separately from sync', async ctx => {
+  const { code, profileId, deviceId } = owner;
+  const at = Date.now();
+  let clock = at;
+  ctx.mock.method(Date, 'now', () => clock);
+  savePairing(code, profileId);
+  const first = { proposedAt: at + 86400000 };
+  const latest = { proposedAt: at + 90000000 };
+  assert.ok(storePartnerPlan(code, profileId, first));
+  assert.ok(storePartnerPlan(code, profileId, latest));
+  assert.match(planDelivery(code, profileId), /Waiting to sync/);
+  clock += 3600001;
+  const events: string[] = [];
+  const mock: typeof fetch = async (_, init) => {
+    events.push(JSON.parse(String(init?.body)).kind);
+    assert.match(planDelivery(code, profileId), /Synced · Notification pending/);
+    return Response.json({ ok: true, status: 'missing' });
+  };
+  await sendPlanNotice(config, code, profileId, deviceId, latest, mock);
+  assert.deepEqual(events, ['invite']);
+  assert.match(planDelivery(code, profileId), /Synced · Notification unavailable/);
+  assert.ok(storePartnerPlan(code, profileId, first));
+  await sendPlanNotice(config, code, profileId, deviceId, first, mock);
+  assert.deepEqual(events, ['invite', 'counter']);
+  assert.ok(storePartnerPlan(code, profileId, latest));
+  clock = latest.proposedAt;
+  await sendPlanNotice(config, code, profileId, deviceId, latest, mock);
+  assert.deepEqual(events, ['invite', 'counter']);
 });

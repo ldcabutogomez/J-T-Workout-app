@@ -1,4 +1,4 @@
-import { freshProgress, liveProgress, parseProgress, type LiveProgress } from './livePartner';
+import { freshProgress, liveProgress, parseProgress, type LiveProgress, type Handoff } from './livePartner';
 import { sharedPlan, parseSharedPlan, type SharedPlan, type PartnerPlan } from './partnerPlan';
 import type { AvatarColor, ColorTheme, UserProfile, WorkoutSession } from '../types';
 import { AVATAR_COLORS, AVATAR_THUMB_MAX_CHARS, isJpegDataUrl } from '../lib/avatar';
@@ -183,12 +183,20 @@ const keyToWeekStart = (key: string): number | null => {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
 };
 
+interface LiveOptions {
+  activeSession?: WorkoutSession | null;
+  pair?: PartnerPlan;
+  slot?: string;
+  joinedAt?: number;
+  handoff?: Handoff;
+}
+
 export function snapshotFromHistory(
   profile: UserProfile,
   history: WorkoutSession[],
   now: number,
   deviceId = 'local',
-  live?: { activeSession?: WorkoutSession | null; pair?: PartnerPlan; slot?: string; joinedAt?: number },
+  live?: LiveOptions,
 ): PartnerSnapshot {
   // Partial workouts count toward volume, PRs and session totals; the weekly numbers below weight them by sets finished.
   const counted = history.filter(countsTowardStats);
@@ -247,7 +255,7 @@ export function snapshotFromHistory(
     volumeWeekly: recentWeeks(volumeByWeek),
     prWeekly: recentWeeks(prsByWeek),
     ...(strengthTrend === null ? {} : { strengthTrendPct: strengthTrend }),
-    level: levelFor(history, profile).level,
+    level: levelFor(history, profile, derived).level,
     ...(flairById(profile.flair) ? { flair: profile.flair } : {}),
     ...(battery.active && battery.until !== null ? { batteryUntil: battery.until } : {}),
     ...(profile.taunt && tauntText(profile.taunt.id) !== undefined ? { taunt: profile.taunt } : {}),
@@ -258,13 +266,41 @@ export function snapshotFromHistory(
     lastSessionAt: last,
     updatedAt: now,
   };
-  if (live && profile.shareLive !== false) {
-    const active = live.activeSession?.profileId === profile.id && !live.activeSession.isDemo ? live.activeSession : null;
-    Object.assign(snapshot, liveFields(profile, history, now, active));
-    const progress = liveProgress(active, profile.id, now, live.slot, live.joinedAt);
-    if (progress) snapshot.progress = progress;
-  }
+  if (live && profile.shareLive !== false) Object.assign(snapshot, liveFields(profile, history, now));
   if (live?.pair) snapshot.pair = sharedPlan(profile, history, now, live.pair, derived);
+  return snapshotWithLive(snapshot, profile, now, live ?? {});
+}
+
+/** Refresh only the active set. Rebuild the base on owner, profile, plan, history or calendar changes. */
+export function snapshotWithLive(base: PartnerSnapshot, profile: UserProfile, now: number, live: LiveOptions): PartnerSnapshot {
+  if (base.profileId !== profile.id) throw new Error('Partner snapshot belongs to another profile');
+  const snapshot = { ...base, updatedAt: now };
+  delete snapshot.workout;
+  delete snapshot.progress;
+  if (profile.shareLive === false) {
+    delete snapshot.theme;
+    delete snapshot.avatar;
+    delete snapshot.today;
+    delete snapshot.weekCodes;
+    delete snapshot.rolloverIndex;
+  } else {
+    const active = live.activeSession?.profileId === profile.id && !live.activeSession.isDemo ? live.activeSession : null;
+    const progress = liveProgress(active, profile.id, now, live.slot, live.joinedAt, live.handoff);
+    if (progress) snapshot.progress = progress;
+    if (active && active.timer?.runningSince !== null && !active.isEditingCompleted && active.status === 'active') {
+      // Legacy workout counts cover required sets. Live progress includes extra exercises.
+      const exercises = requiredExercises(active);
+      const sets = exercises.flatMap((exercise) => exercise.sets);
+      snapshot.workout = {
+        week: active.week,
+        day: active.day,
+        lift: ((active.workoutKind === 'custom' ? active.customName : exercises[0]?.exerciseName ?? liftOf(active.week, active.day, profile)) ?? 'Custom workout').slice(0, 40),
+        done: sets.filter((set) => set.completed).length,
+        total: sets.length,
+        updatedAt: now,
+      };
+    }
+  }
   // Stay well under the server's cap: the thumbnail is the one big optional piece, so it goes first.
   const bytes = () => new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
   // Two arrays of calendar dates can cost more in PostgreSQL jsonb than
@@ -276,7 +312,7 @@ export function snapshotFromHistory(
 }
 
 /** What a partner may see of you beyond stats: your picture and where you are in the program. Only if sharing is on. */
-function liveFields(profile: UserProfile, history: WorkoutSession[], now: number, active: WorkoutSession | null): Partial<PartnerSnapshot> {
+function liveFields(profile: UserProfile, history: WorkoutSession[], now: number): Partial<PartnerSnapshot> {
   // The calendar only knows the cycle in progress; an earlier run through the program must not fill its slots.
   const cycleHistory = historyForCycle(history, profileCycleId(profile));
   const today = todayKey(now);
@@ -286,19 +322,6 @@ function liveFields(profile: UserProfile, history: WorkoutSession[], now: number
   const next = nextWorkout(schedule, cycleHistory, today);
   if (next) out.today = { week: next.week, day: next.day, ...(next.rollover ? { rollover: true } : {}), lift: liftOf(next.week, next.day, profile).slice(0, 40) };
   Object.assign(out, sharedWeek(schedule, cycleHistory, today));
-  if (active && active.timer?.runningSince !== null && !active.isEditingCompleted && active.status === 'active') {
-    // Program sessions exclude ad-hoc extras; every exercise in a custom workout is intentional.
-    const exercises = requiredExercises(active);
-    const sets = exercises.flatMap((exercise) => exercise.sets);
-    out.workout = {
-      week: active.week,
-      day: active.day,
-      lift: ((active.workoutKind === 'custom' ? active.customName : exercises[0]?.exerciseName ?? liftOf(active.week, active.day, profile)) ?? 'Custom workout').slice(0, 40),
-      done: sets.filter((set) => set.completed).length,
-      total: sets.length,
-      updatedAt: now,
-    };
-  }
   return out;
 }
 

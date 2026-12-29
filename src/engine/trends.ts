@@ -90,8 +90,7 @@ export function analyticsSessions(history: WorkoutSession[], range: AnalyticsRan
   return sessionsInWindow(history, window.start, window.end).sort((a, b) => finishedAt(a) - finishedAt(b));
 }
 
-function totalsFor(sessions: WorkoutSession[], history: WorkoutSession[], unit: WeightUnit): AnalyticsTotals {
-  const highlights = deriveHighlights(history);
+function totalsFor(sessions: WorkoutSession[], highlights: ReturnType<typeof deriveHighlights>, unit: WeightUnit): AnalyticsTotals {
   const durations = sessions.map(loggedDurationMs).filter((duration) => duration > 0);
   return {
     workouts: sessions.length,
@@ -103,11 +102,11 @@ function totalsFor(sessions: WorkoutSession[], history: WorkoutSession[], unit: 
 }
 
 /** Headline totals and, for fixed ranges, the immediately preceding equal-length period. */
-export function analyticsSummary(history: WorkoutSession[], unit: WeightUnit, range: AnalyticsRange, now = Date.now()): AnalyticsSummary {
+export function analyticsSummary(history: WorkoutSession[], unit: WeightUnit, range: AnalyticsRange, now = Date.now(), highlights = deriveHighlights(history)): AnalyticsSummary {
   const window = analyticsWindow(range, history, now);
-  const current = totalsFor(sessionsInWindow(history, window.start, window.end), history, unit);
+  const current = totalsFor(sessionsInWindow(history, window.start, window.end), highlights, unit);
   const previous = window.previousStart !== undefined && window.previousEnd !== undefined
-    ? totalsFor(sessionsInWindow(history, window.previousStart, window.previousEnd), history, unit)
+    ? totalsFor(sessionsInWindow(history, window.previousStart, window.previousEnd), highlights, unit)
     : null;
   return { current, previous };
 }
@@ -150,9 +149,8 @@ export function analyticsVolumeByWeek(history: WorkoutSession[], unit: WeightUni
 }
 
 /** All-time PRs earned in each calendar week of the selected range. */
-export function prsByWeek(history: WorkoutSession[], range: AnalyticsRange, now = Date.now()): TrendPoint[] {
+export function prsByWeek(history: WorkoutSession[], range: AnalyticsRange, now = Date.now(), highlights = deriveHighlights(history)): TrendPoint[] {
   const window = analyticsWindow(range, history, now);
-  const highlights = deriveHighlights(history);
   const totals = new Map<number, number>();
   for (const session of sessionsInWindow(history, window.start, window.end)) {
     const week = weekStart(finishedAt(session));
@@ -183,12 +181,13 @@ export function analyticsInsights(
   weeklyGoal: number,
   range: AnalyticsRange,
   now = Date.now(),
+  summary = analyticsSummary(history, unit, range, now),
+  trends = movementTrends(history, unit),
 ): AnalyticsInsight[] {
   const sessions = analyticsSessions(history, range, now);
   if (sessions.length === 0) return [{ kind: 'start', title: 'Your story starts here', body: 'Complete a workout to unlock training insights and comparisons.' }];
 
   const insights: AnalyticsInsight[] = [];
-  const summary = analyticsSummary(history, unit, range, now);
   if (summary.previous && (summary.current.volume > 0 || summary.previous.volume > 0)) {
     if (summary.previous.volume === 0) {
       insights.push({ kind: 'volume', title: 'Volume baseline established', body: `You logged ${summary.current.volume.toLocaleString()} ${unit} in this period.` });
@@ -204,8 +203,9 @@ export function analyticsInsights(
   }
 
   let strongest: { name: string; change: number; pct: number } | null = null;
-  for (const exercise of trendableExercises(history, unit)) {
-    const points = seriesInRange(e1rmSeries(history, exercise.id, unit), history, range, now);
+  const window = analyticsWindow(range, history, now);
+  for (const exercise of trends.options) {
+    const points = trends.series.get(exercise.id)!.filter((point) => point.at >= window.start && point.at < window.end);
     if (points.length < 2) continue;
     const change = points[points.length - 1].value - points[0].value;
     if (change <= 0) continue;
@@ -218,7 +218,6 @@ export function analyticsInsights(
     body: `Estimated 1RM increased by ${Number(strongest.change.toFixed(1))} ${unit} (${strongest.pct}%) across this view.`,
   });
 
-  const window = analyticsWindow(range, history, now);
   const weekly = new Map<number, number>();
   for (const session of sessions) {
     const week = weekStart(finishedAt(session));
@@ -264,26 +263,48 @@ export const MAX_REPS_FOR_E1RM = 12;
  * strongest completed set, so the line follows how strong you are, not how many sets you did.
  */
 export function e1rmSeries(history: WorkoutSession[], movement: string, unit: WeightUnit): TrendPoint[] {
-  const points: TrendPoint[] = [];
+  return movementTrends(history, unit, movement).series.get(movement) ?? [];
+}
+
+/** Build all exercise choices and their points in one pass, even across multiple cycles. */
+export function movementTrends(history: WorkoutSession[], unit: WeightUnit, only?: string) {
+  const movements = new Map<string, LoggedExercise>();
+  const series = new Map<string, TrendPoint[]>();
   for (const session of history) {
     if (!validCompleted(session)) continue;
-    let best = 0;
+    const best = new Map<string, number>();
     for (const exercise of session.exercises) {
-      if (historyKey(exercise) !== movement) continue;
+      const id = historyKey(exercise);
+      if (only !== undefined && id !== only) continue;
+      movements.set(id, exercise);
       for (const set of exercise.sets) {
         if (!set.completed || set.actualReps === null || set.load === null) continue;
         if (set.actualReps < 1 || set.actualReps > MAX_REPS_FOR_E1RM) continue;
-        best = Math.max(best, estimateOneRepMax(normalizeWeight(set.load, set.unit, unit), set.actualReps));
+        const estimate = estimateOneRepMax(normalizeWeight(set.load, set.unit, unit), set.actualReps);
+        if (estimate > (best.get(id) ?? 0)) best.set(id, estimate);
       }
     }
-    if (best > 0) points.push({ at: session.completedTime ?? session.startTime, value: Math.round(best * 10) / 10 });
+    for (const [id, value] of best) {
+      const points = series.get(id) ?? [];
+      points.push({ at: session.completedTime ?? session.startTime, value: Math.round(value * 10) / 10 });
+      series.set(id, points);
+    }
   }
-  points.sort((a, b) => a.at - b.at);
-  let top = 0;
-  for (const point of points) {
-    if (point.value > top) { top = point.value; point.best = true; }
+  for (const points of series.values()) {
+    points.sort((a, b) => a.at - b.at);
+    let top = 0;
+    for (const point of points) {
+      if (point.value > top) { top = point.value; point.best = true; }
+    }
   }
-  return points;
+  const options = [...movements.entries()]
+    .filter(([id]) => series.has(id))
+    .map(([id, exercise]) => ({
+      id, name: historyLabel(exercise), points: series.get(id)!.length,
+      ...(id !== exercise.exerciseId ? { picker: historyLabel(exercise, true) } : {}),
+    }))
+    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  return { series, options };
 }
 
 /** Total weight lifted per calendar week (Monday start), in `unit`, with empty weeks between workouts shown as zero. */
@@ -309,16 +330,5 @@ export function volumeByWeek(history: WorkoutSession[], unit: WeightUnit, maxWee
 
 /** The exercises that have at least one trendable set, with how many points each would have. */
 export function trendableExercises(history: WorkoutSession[], unit: WeightUnit): Array<{ id: string; name: string; points: number; picker?: string }> {
-  const movements = new Map<string, LoggedExercise>();
-  for (const session of history) {
-    if (!validCompleted(session)) continue;
-    for (const exercise of session.exercises) movements.set(historyKey(exercise), exercise);
-  }
-  return [...movements.entries()]
-    .map(([id, exercise]) => ({
-      id, name: historyLabel(exercise), points: e1rmSeries(history, id, unit).length,
-      ...(id !== exercise.exerciseId ? { picker: historyLabel(exercise, true) } : {}),
-    }))
-    .filter((item) => item.points > 0)
-    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  return movementTrends(history, unit).options;
 }

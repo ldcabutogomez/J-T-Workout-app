@@ -226,10 +226,11 @@ try {
   await control('Keep workout').waitFor();
   assert.equal(latest().pair.proposedAt, meeting);
   await go('Cancel meetup');
-  await waitForPush(snapshot => snapshot?.pair?.declinedAt === meeting && !snapshot.pair.proposedAt);
+  await waitForPush(snapshot => snapshot?.pair?.canceledAt === meeting && !snapshot.pair.proposedAt);
 
-  // The other phone withdraws its invitation. Start a new proposal and retract it.
-  await openPlan('You declined');
+  // Cancel closes the meetup. The earlier acceptance can never resurrect it.
+  await openPlan('Meetup canceled');
+  assert.equal(await control('Accept original time').count(), 0);
   delete shared.pair.proposedAt;
   await go('Sync now');
   await control('Propose a workout').waitFor();

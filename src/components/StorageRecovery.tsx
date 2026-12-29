@@ -3,13 +3,14 @@ import { AlertTriangle } from 'lucide-react';
 
 interface Props {
   message: string;
+  onRepair?: (backup: string) => Promise<void>;
   onRetry: () => void;
   onExportRaw: () => Promise<void>;
   onStartFresh: () => Promise<void>;
 }
 
 /** Shown instead of an endless "Loading…" when the app can't open its local storage. Nothing is deleted without a confirm. */
-export function StorageRecovery({ message, onRetry, onExportRaw, onStartFresh }: Props) {
+export function StorageRecovery({ message, onRepair, onRetry, onExportRaw, onStartFresh }: Props) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const run = async (action: () => Promise<void>) => {
@@ -34,6 +35,20 @@ export function StorageRecovery({ message, onRetry, onExportRaw, onStartFresh }:
         <div className="space-y-2">
           <button type="button" disabled={busy} onClick={onRetry} className="btn-primary w-full">Try again</button>
           <button type="button" disabled={busy} onClick={() => void run(onExportRaw)} className="btn-secondary w-full">Save a copy of my data</button>
+          {onRepair && (
+            <div className="space-y-2 rounded-xl bg-sunk p-3 text-sm text-ink-2">
+              <strong>Repair profiles from a backup</strong>
+              <p>Save a raw copy first. Choose a J&T backup with the same lifter IDs. Profile settings and schedule will come from that file. Local drafts, workouts and runs stay on this phone.</p>
+              <input type="file" aria-label="Repair profiles from backup" accept=".json,application/json" disabled={busy}
+                className="block w-full min-w-0 text-xs" onChange={event => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file && window.confirm('Repair the unreadable profiles from this backup and keep the local workouts?')) {
+                    void run(async () => onRepair(await file.text()));
+                  }
+                }} />
+            </div>
+          )}
           <button type="button" disabled={busy} onClick={() => void run(async () => {
             if (window.confirm('Erase everything the app stores on this phone and start fresh? Save a copy first if you can. This cannot be undone.')) await onStartFresh();
           })} className="btn-danger w-full">Start fresh</button>

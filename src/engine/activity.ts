@@ -1,10 +1,9 @@
 import type { RunSession, WorkoutSession } from '../types';
-import { deriveHighlights, volumeInUnit } from './achievements';
+import { computeHighlights, countCompletedSets, loggedDurationMs, volumeInUnit } from './achievements';
 import { programExercises } from './extras';
-import { completedSetCount } from './sessionValidity';
+import { completedSetCount, countsTowardStats } from './sessionValidity';
 import { formatRunDistance, formatRunDuration, formatRunPace } from './runs';
 import { musclesForWorkout, parseMuscleIntensities, type MuscleIntensityMap } from './muscles';
-import { workoutElapsedMs } from '../lib/workoutTimer';
 
 export const WRAP_MAX = 200;
 
@@ -36,13 +35,13 @@ export function buildRunWrapUp(input: { distance: string; duration: string; pace
 
 export function workoutActivity(session: WorkoutSession, history: WorkoutSession[], streakWeeks = 0): { sourceId: string; summary: Extract<ActivitySummary, { kind: 'workout' }> } | null {
   if (session.isDemo || session.isSkipped || session.status === 'skipped') return null;
-  const sets = completedSetCount(session);
-  if (sets === 0) return null;
-  const derived = deriveHighlights([...history.filter((item) => item.sessionId !== session.sessionId), session]).get(session.sessionId);
+  // Retain the publication eligibility check, then include every logged set in the recap.
+  if (completedSetCount(session) === 0) return null;
+  const derived = countsTowardStats(session) ? computeHighlights(session, history) : undefined;
+  const sets = derived?.setsCompleted ?? countCompletedSets(session);
   const prs = (derived?.results ?? []).filter((result) => result.kind === 'all_time_pr').map((result) => result.exerciseName).slice(0, 3);
-  const elapsed = session.timer ? workoutElapsedMs(session, session.completedTime ?? session.updatedTime) : null;
-  const minutes = elapsed !== null ? Math.round(elapsed / 60_000) : session.completedTime && session.completedTime > session.startTime
-    ? Math.round((session.completedTime - session.startTime) / 60_000) : null;
+  const elapsed = derived?.durationMs ?? loggedDurationMs(session);
+  const minutes = elapsed > 0 ? Math.max(1, Math.round(elapsed / 60_000)) : null;
   const muscles = musclesForWorkout(session);
   const summary: Extract<ActivitySummary, { kind: 'workout' }> = {
     kind: 'workout',

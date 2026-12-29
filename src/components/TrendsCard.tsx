@@ -1,24 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { BarChart3, Clock3, Trophy } from 'lucide-react';
-import type { UserProfile, WorkoutSession } from '../types';
-import {
-  analyticsSessions,
-  analyticsVolumeByWeek,
-  prsByWeek,
-  workoutDurationSeries,
-  type AnalyticsRange,
-} from '../engine/trends';
+import type { WeightUnit } from '../types';
+import type { TrendPoint } from '../engine/trends';
 import { BarChart, EmptyChart, LineChart } from './charts/Charts';
 
 type Metric = 'volume' | 'prs' | 'duration';
 
 /** Secondary performance views over the dashboard's shared time range. */
-export function TrendsCard({ profile, history, range, now }: { profile: UserProfile; history: WorkoutSession[]; range: AnalyticsRange; now?: number }) {
+export function TrendsCard({ unit, volume, prs, duration, sessionCount }: {
+  unit: WeightUnit; volume: TrendPoint[]; prs: TrendPoint[]; duration: TrendPoint[]; sessionCount: number;
+}) {
   const [metric, setMetric] = useState<Metric>('volume');
-  const volume = useMemo(() => analyticsVolumeByWeek(history, profile.unit, range, now), [history, profile.unit, range, now]);
-  const prs = useMemo(() => prsByWeek(history, range, now), [history, range, now]);
-  const duration = useMemo(() => workoutDurationSeries(history, range, now), [history, range, now]);
-  const sessions = useMemo(() => analyticsSessions(history, range, now), [history, range, now]);
   const points = metric === 'volume' ? volume : metric === 'prs' ? prs : duration;
   const available = metric === 'duration' ? points.length >= 2 : points.some((point) => point.value > 0);
   const tabs: Array<{ key: Metric; label: string; icon: typeof BarChart3 }> = [
@@ -30,7 +22,7 @@ export function TrendsCard({ profile, history, range, now }: { profile: UserProf
     ? 'Completed-workout volume by calendar week.'
     : metric === 'prs'
       ? 'New all-time comparable top-set records by week.'
-      : `Active workout time. ${duration.length} of ${sessions.length} workouts have enough timing data.`;
+      : `Active workout time. ${duration.length} of ${sessionCount} workouts have enough timing data.`;
 
   return (
     <section className="card overflow-hidden">
@@ -48,13 +40,13 @@ export function TrendsCard({ profile, history, range, now }: { profile: UserProf
         </div>
         <p className="text-xs font-medium text-muted">{description}</p>
         {!available ? (
-          <EmptyChart kind={metric === 'duration' ? 'line' : 'bars'} label={sessions.length === 0
+          <EmptyChart kind={metric === 'duration' ? 'line' : 'bars'} label={sessionCount === 0
             ? 'Complete a workout in this range to start drawing this view.'
             : metric === 'duration' ? 'Two timestamped workouts are needed to show a duration trend.'
               : metric === 'prs' ? 'Future all-time PRs will appear here as milestones.'
                 : 'Logged volume will appear here week by week.'} />
         ) : metric === 'volume' ? (
-          <BarChart points={points} unit={profile.unit} title="Weekly volume" />
+          <BarChart points={points} unit={unit} title="Weekly volume" />
         ) : metric === 'prs' ? (
           <BarChart points={points} unit="PRs" title="Weekly all-time PRs" />
         ) : (

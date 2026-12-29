@@ -6,6 +6,8 @@ import { equipmentTurn, freshProgress, liveProgress, parseProgress } from '../sr
 import { createWorkoutSession, logSet } from '../src/engine/sessionEngine';
 import { getDayPrescription } from '../src/program/prescriptions';
 import { toggleWorkoutTimer } from '../src/lib/workoutTimer';
+import { EQUIPMENT, type LowerId } from '../src/program/lowerAccessories';
+import { computeHighlights } from '../src/engine/achievements';
 import { recapFor } from '../src/sync/timeline';
 import { completeSession, profile } from './helpers';
 
@@ -72,4 +74,40 @@ test('private timeline requires exactly two devices and accepts only a recap or 
   for (const input of [{}, { caption: 'Hi' }, { photo: 'https://fake.invalid' }, { photo: photo.slice(0, -4) },
     { photo: photo + 'A'.repeat(220000) }, { recap: session }, { recap, caption: 'X'.repeat(241) },
     { recap: { ...recap, prs: -1 } }, { recap: { ...recap, title: 'A'.repeat(73) } }]) assert.equal(readEntry(input), null);
+});
+
+test('a private recap includes both lower accessories and ignores legacy draft age', () => {
+  const ids: LowerId[] = ['hip-thrust', 'romanian-deadlift'];
+  const p = profile({ lowerAccessories: ids.map(exerciseId => ({
+    exerciseId, day: 1, sets: 3, reps: 9, unit: 'lb', notation: EQUIPMENT[exerciseId][0], load: 100,
+  })) });
+  const session = completeSession(p, 1, 1, now - 48 * 3600000);
+  delete session.timer;
+  session.completedTime = now;
+  const sets = session.exercises.flatMap(e => e.sets);
+  sets.forEach((s, i) => { s.timestamp = now - (sets.length - i) * 60000; });
+  const highlights = computeHighlights(session, []);
+  const recap = recapFor(session, [session])!;
+  assert.equal(recap.sets, 38);
+  assert.equal(recap.sets, highlights.setsCompleted);
+  assert.equal(recap.minutes, 37);
+  assert.equal(recap.minutes, highlights.durationMs / 60000);
+  assert.equal(recap.volumeLb, highlights.totalVolume);
+});
+
+test('turns use shared sequence with clock drift, discard unrelated sessions, and sanitize handoffs', () => {
+  const first = snapshot.progress!;
+  const ahead = now + 12000;
+  const a = liveProgress(logged, 'sender', now, undefined, joinedAt, { peerJoinedAt: ahead, sequence: 1 })!;
+  const b = liveProgress(draft, 'sender', ahead, undefined, ahead, { peerJoinedAt: joinedAt, sequence: 0 })!;
+  assert.equal(freshProgress(b, now), b);
+  assert.equal(freshProgress(b, now - 90000), undefined);
+  assert.equal(equipmentTurn(a, b, 'a', 'b'), 'partner');
+  assert.equal(equipmentTurn(b, a, 'b', 'a'), 'you');
+  assert.equal(equipmentTurn(first, b, 'a', 'b'), 'you');
+  const later = { ...b, rotation: { ...b.rotation!, joinedAt: ahead + 1 } };
+  assert.equal(equipmentTurn(a, later, 'a', 'b'), 'you');
+  const malformed = { ...a.rotation, handoff: { sequence: -2, peerJoinedAt: ahead } };
+  assert.equal(parseProgress({ ...a, rotation: malformed })?.rotation?.handoff, undefined);
+  assert.deepEqual(parseProgress(a), a);
 });

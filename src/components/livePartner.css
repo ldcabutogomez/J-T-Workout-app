@@ -13,6 +13,8 @@
 .live-partner progress { width: 100%; height: 7px; accent-color: var(--color-accent); }
 .live-partner small, .train-together small { display: block; color: var(--color-muted); font-size: .81rem; }
 .coast-main .train-together { padding: 8px 12px; margin-bottom: 10px; }
+.train-together { flex-wrap: wrap; }
+.train-together div { flex: 1 1 112px; }
 .train-together > svg, .train-together button { flex: none; }
 .train-together button { margin-left: auto; min-height: 44px; }
 .train-together[data-turn="you"] { border-color: var(--color-accent); }

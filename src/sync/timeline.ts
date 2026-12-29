@@ -1,10 +1,9 @@
-import { countResults, deriveHighlights, volumeInUnit } from '../engine/achievements';
+import { countCompletedSets, loggedDurationMs, countResults, deriveHighlights, volumeInUnit } from '../engine/achievements';
 import { programExercises } from '../engine/extras';
 import { completedSetCount, validCompleted } from '../engine/sessionValidity';
 import { isJpegDataUrl } from '../lib/avatar';
-import { workoutElapsedMs } from '../lib/workoutTimer';
 import type { WorkoutSession } from '../types';
-import { getDeviceId, loadPairing, readCloudConfig } from './cloud';
+import { getDeviceId, pairingMatches, readCloudConfig } from './cloud';
 
 const MAX_CHARS = 220_000;
 const OWNER = 'jnt2_timeline_owner';
@@ -35,9 +34,9 @@ export function recapFor(session: WorkoutSession, history: WorkoutSession[]): Re
   const records = deriveHighlights(history.filter(row => row.profileId === session.profileId)).get(session.sessionId);
   return {
     title: recapTitle(session),
-    sets: completedSetCount(session),
+    sets: countCompletedSets(session),
     volumeLb: Math.round(volumeInUnit(session, 'lb')),
-    minutes: Math.round(workoutElapsedMs(session, session.completedTime) / 60_000),
+    minutes: Math.round(loggedDurationMs(session) / 60_000),
     prs: countResults(records?.results ?? [], 'all_time_pr'),
     performedAt: session.completedTime,
   };
@@ -88,8 +87,7 @@ function isItem(value: unknown): value is TimelineItem {
 }
 
 export function stillPaired({ code, profileId }: Pair) {
-  const now = loadPairing();
-  return !!code && now.code === code && now.profileId === profileId;
+  return pairingMatches(code, profileId);
 }
 
 // Unlike the public device ID, this credential is local to the installation.

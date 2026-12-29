@@ -75,7 +75,7 @@ function heatRgb(intensity: number): [number, number, number] {
 
 function MuscleView({ gender, view, muscles, id, compact }: { gender: Gender; view: View; muscles: MuscleIntensityMap; id: string; compact: boolean }) {
   // Relative to the app's base, so it also works when the site is served from a subfolder such as GitHub Pages.
-  const source = `${import.meta.env.BASE_URL}anatomy/${gender}-${view}.png`;
+  const source = `${import.meta.env.BASE_URL}anatomy/${gender}-${view}.webp`;
   const worked = MUSCLE_GROUPS.filter((group) => muscles[group]);
   return (
     <div className="min-w-0 flex-1 text-center">

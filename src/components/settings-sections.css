@@ -28,3 +28,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .settings-chevron { transition: transform .18s ease; }
 }
+
+.settings-search { display: flex; align-items: center; gap: 10px; margin-block: 10px 16px; }
+.settings-search input { min-width: 0; }
+.settings-search button { min-height: 44px; min-width: 44px; color: var(--color-accent-ink); font-weight: 600; }
+.preferences [data-setting][hidden], .preferences .coast-stack:not(:has(> [data-setting]:not([hidden]))) { display: none; }

@@ -4,6 +4,9 @@ import { generatePairCode, normalizePairCode, pullSnapshots, pushSnapshot, forma
 import { snapshotFromHistory, statsFromSnapshot, parseSnapshot } from '../src/engine/leaderboard';
 import { completeSession, profile } from './helpers';
 
+const values = new Map([['jnt2_pair_code', 'ABCDEFGHJK'], ['jnt2_sync_profile', profile().id]]);
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => values.get(k) ?? null } });
+
 const DAY = 86_400_000;
 const NOW = new Date(2024, 4, 15, 12).getTime(); // Wednesday
 const config = { url: 'https://x.supabase.co', anonKey: 'anon' };

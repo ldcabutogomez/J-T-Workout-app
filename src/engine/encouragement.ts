@@ -28,13 +28,6 @@ function compareExercise(
 ): SessionResult | null {
   const performance = topPerformance(exercise);
   if (!performance) return null;
-  const base = {
-    exerciseId: exercise.exerciseId,
-    exerciseName: exercise.exerciseName,
-    reps: performance.reps,
-    load: performance.load,
-    unit: performance.unit,
-  };
   const movement = historyKey(exercise);
   const comparable = candidates.flatMap((session) => session.exercises
     .filter((item) => item.exerciseId === exercise.exerciseId && historyKey(item) === movement)
@@ -42,12 +35,25 @@ function compareExercise(
     .filter((item): item is { session: WorkoutSession; performance: NonNullable<ReturnType<typeof topPerformance>> } =>
       Boolean(item.performance && item.performance.reps === performance.reps),
     ));
-  if (!comparable.length) {
+  const loads = comparable.map((item) => normalizeWeight(item.performance.load, item.performance.unit, performance.unit));
+  return classifyResult(exercise, performance, loads.length ? { previous: loads[0], best: Math.max(...loads) } : undefined);
+}
+
+type Performance = NonNullable<ReturnType<typeof topPerformance>>;
+interface Prior { previous: number; best: number }
+
+function classifyResult(exercise: LoggedExercise, performance: Performance, prior?: Prior): SessionResult | null {
+  const base = {
+    exerciseId: exercise.exerciseId,
+    exerciseName: exercise.exerciseName,
+    reps: performance.reps,
+    load: performance.load,
+    unit: performance.unit,
+  };
+  if (!prior) {
     return { ...base, kind: 'benchmark', previousSessionLoad: null, allTimeBestLoad: null, deltaVsPrevious: null, deltaVsBest: null };
   }
-  const loads = comparable.map((item) => normalizeWeight(item.performance.load, item.performance.unit, performance.unit));
-  const previous = loads[0];
-  const best = Math.max(...loads);
+  const { previous, best } = prior;
   const detail = {
     ...base,
     previousSessionLoad: previous,
@@ -78,6 +84,49 @@ export function findAllComparableResults(
   return current.exercises
     .map((exercise) => compareExercise(exercise, candidates))
     .filter((result): result is SessionResult => result !== null);
+}
+
+/**
+ * Build once per history change. Read a timestamp's results before publishing any of
+ * its loads, so simultaneous workouts never compare with each other. Stable ordering
+ * preserves the first comparable set as "previous", while all sets can affect "best".
+ */
+export function indexComparableResults(counted: WorkoutSession[]): Map<string, SessionResult[]> {
+  if (counted.some((item) => !Number.isFinite(item.completedTime))
+      || new Set(counted.map((item) => item.sessionId)).size !== counted.length) {
+    return new Map(counted.map((item) => [item.sessionId, findAllComparableResults(item, counted)]));
+  }
+  const ordered = [...counted].sort((a, b) => a.completedTime! - b.completedTime!);
+  const results = new Map<string, SessionResult[]>();
+  const byMovement = new Map<string, Record<Performance['unit'], Prior & { at: number }>>();
+  for (let i = 0; i < ordered.length;) {
+    const at = ordered[i].completedTime!;
+    const group: { key: string; performance: Performance }[] = [];
+    while (i < ordered.length && ordered[i].completedTime === at) {
+      const session = ordered[i++];
+      const entries: SessionResult[] = [];
+      for (const exercise of session.exercises) {
+        const performance = topPerformance(exercise);
+        if (!performance) continue;
+        const key = JSON.stringify([session.profileId, exercise.exerciseId, historyKey(exercise), performance.reps]);
+        const result = classifyResult(exercise, performance, byMovement.get(key)?.[performance.unit]);
+        if (result) entries.push(result);
+        group.push({ key, performance });
+      }
+      results.set(session.sessionId, entries);
+    }
+    for (const { key, performance } of group) {
+      const prior = byMovement.get(key);
+      // Normalize from the original load for each unit to avoid double rounding.
+      const update = (unit: Performance['unit']) => {
+        const load = normalizeWeight(performance.load, performance.unit, unit);
+        const last = prior?.[unit];
+        return { at, previous: last?.at === at ? last.previous : load, best: Math.max(last?.best ?? load, load) };
+      };
+      byMovement.set(key, { lb: update('lb'), kg: update('kg') });
+    }
+  }
+  return results;
 }
 
 /** First all-time PR or previous-session improvement, for the encouragement message. */

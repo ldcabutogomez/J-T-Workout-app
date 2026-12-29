@@ -246,10 +246,12 @@ try {
     const jumps = () => page.evaluate(() => window.autoJumps);
     await page.evaluate(() => {
       window.autoJumps = [];
-      const scroll = Element.prototype.scrollIntoView;
-      Element.prototype.scrollIntoView = function (options) {
-        if (this.matches('.log-set')) window.autoJumps.push(options?.behavior);
-        return scroll.call(this, options);
+      const scroll = window.scrollTo;
+      window.scrollTo = function (...args) {
+        if (args[0]?.behavior && document.querySelector('.log-set[data-current="true"]')) {
+          window.autoJumps.push(args[0].behavior);
+        }
+        return scroll.apply(this, args);
       };
     });
     await log(page);
@@ -261,6 +263,10 @@ try {
     await toggle.tap();
     await page.locator('[role="switch"][aria-checked="true"]').filter({ hasText: 'Auto-advance in Full view' }).waitFor();
     await tap(page, 'Today');
+    // Returning to a known exercise restores its cursor independently of logging.
+    await page.waitForFunction(() => window.autoJumps.length === 1);
+    assert.deepEqual(await jumps(), ['instant']);
+    await page.evaluate(() => { window.autoJumps.length = 0; });
     await abortNextDraft(page);
     await log(page);
     await button(page, 'Retry save').waitFor();

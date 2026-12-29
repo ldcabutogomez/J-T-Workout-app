@@ -442,7 +442,7 @@ try {
     } finally {
       await page.evaluate(() => { window.hold = false; });
     }
-    await saved(page);
+    await page.getByText('Unsaved note', { exact: true }).waitFor();
     assert.equal(await note.inputValue(), 'More recent note', 'an earlier commit must not replace newer typing');
     assert.equal((await read(page)).activeSessions[0].note, 'First version');
     await note.blur();
@@ -450,8 +450,16 @@ try {
     const updated = await read(page);
     assert.equal(updated.activeSessions[0].note, 'More recent note');
     await reloadAndCheck(page, updated);
+    await intercept(page, 'abort');
+    await note.fill('Retained after an interrupted save');
+    await note.blur();
+    await failed(page, updated);
+    assert.equal(await note.inputValue(), 'Retained after an interrupted save');
+    await tap(page, 'Retry save');
+    await saved(page);
+    assert.equal((await read(page)).activeSessions[0].note, 'Retained after an interrupted save');
     await page.context().close();
-    console.log('PASS delayed note save leaves later typing intact and both commits are independently verified');
+    console.log('PASS delayed note saves, newer typing, interrupted note write and retry');
   }
 
   {

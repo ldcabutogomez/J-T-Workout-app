@@ -1,5 +1,5 @@
 import { SettingsSection } from './SettingsSections';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { FileCheck2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { dbService } from '../storage/db';
 import type { useAppUpdate } from '../lib/appUpdate';
@@ -57,14 +57,20 @@ function BackupVerification({ backupAt, saving }: Pick<StatusProps, 'backupAt' |
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [verifiedAt, setVerifiedAt] = useState(() => lastVerifiedBackup());
+  const revision = useSyncExternalStore(dbService.subscribeChanges, dbService.getRevision, dbService.getRevision);
   const [result, setResult] = useState<BackupCheck>();
+  const [checkedRevision, setCheckedRevision] = useState('');
+  const changed = result?.kind === 'match' && checkedRevision !== revision;
 
   async function verify(file: File) {
     setBusy(true);
     setResult(undefined);
+    const started = dbService.getRevision();
+    setCheckedRevision(started);
     try {
-      const checked = await checkBackup(await file.text(), () => dbService.exportBackup());
+      const checked = await checkBackup(await file.text(), () => dbService.exportBackup(false));
       setResult(checked);
+      if (started !== dbService.getRevision()) return;
       const verified = recordVerification(checked);
       if (verified) setVerifiedAt(verified);
     } catch {
@@ -89,8 +95,8 @@ function BackupVerification({ backupAt, saving }: Pick<StatusProps, 'backupAt' |
         event.target.value = '';
         if (file && !busy) void verify(file);
       }} />
-      {result && <p role="status" className={`rounded-xl bg-sunk p-3 text-xs ${result.kind === 'match' ? 'text-ok' : 'text-warn'}`}>
-        {result.kind === 'error' ? result.message : <>
+      {result && <p role="status" className={`rounded-xl bg-sunk p-3 text-xs ${!changed && result.kind === 'match' ? 'text-ok' : 'text-warn'}`}>
+        {changed ? 'Changed since verification. Select the file again to compare.' : result.kind === 'error' ? result.message : <>
           <strong className="block">{result.kind === 'match' ? 'Verified against the current records.' : 'Valid file. Its records differ from this device.'}</strong>
           {result.profiles} profiles · {result.workouts} workouts · {result.drafts} drafts · {result.runs} runs
         </>}
@@ -102,6 +108,8 @@ function BackupVerification({ backupAt, saving }: Pick<StatusProps, 'backupAt' |
 /** Checks local reads and the controlling worker without writing any training data. */
 export function UpdateCard(props: StatusProps) {
   const { update, activeWorkout, persisted, backupAt, paired, syncStatus, saving, failed, pending } = props;
+  const revision = useSyncExternalStore(dbService.subscribeChanges, dbService.getRevision, dbService.getRevision);
+  const [validation, setValidation] = useState<{ revision: string; ok?: boolean }>();
   const [offline, setOffline] = useState<OfflineState>('checking');
   const [readable, setReadable] = useState<boolean | null>(null);
   const [usage, setUsage] = useState<number | null>(null);
@@ -110,10 +118,9 @@ export function UpdateCard(props: StatusProps) {
     let live = true;
     setOffline('checking');
     void checkOffline().then(result => { if (live) setOffline(result); });
-    // The validated export reads one consistent snapshot without quarantining
-    // rows, marking a backup as complete or writing an undo copy.
-    void dbService.exportBackup().then(
-      () => { if (live) setReadable(true); },
+    // Only count records on mount. Full validation is an explicit action.
+    void dbService.hasLocalRecords().then(
+      present => { if (live) setReadable(present); },
       () => { if (live) setReadable(false); },
     );
     void (async () => {
@@ -135,8 +142,10 @@ export function UpdateCard(props: StatusProps) {
     : update.updateReady ? 'An update is available. ' + lastCheck
     : update.result === 'current' ? 'Up to date · ' + lastCheck : 'Awaiting a version check';
   const usageText = usage == null ? '' : ' · ' + usage + '% used';
-  const storage = readable === null ? 'Checking…' : !readable ? 'Read or validation failed'
-    : failed ? 'Save interrupted' : 'Validated' + usageText;
+  const current = validation?.revision === revision ? validation : undefined;
+  const storage = readable === null ? 'Checking…' : !readable || current?.ok === false ? 'Read or validation failed'
+    : failed ? 'Save interrupted' : (current?.ok ? 'Validated' : 'Readable') + usageText;
+  const checking = !!current && current.ok === undefined;
   const changes = failed ? 'Save interrupted' : saving ? 'Saving…' : pending ? 'Unlogged set input' : 'None';
   return (
     <SettingsSection id="system-status" title="System status" icon={<ShieldCheck size={19} aria-hidden />}>
@@ -159,7 +168,7 @@ export function UpdateCard(props: StatusProps) {
         </button>
       )}
       <dl className="divide-y divide-line">
-        <StatusRow label="Local storage" value={storage} warn={failed || readable === false || (usage ?? 0) >= 90} />
+        <StatusRow label="Local storage" value={storage} warn={failed || readable === false || current?.ok === false || (usage ?? 0) >= 90} />
         <StatusRow label="Storage protection" value={persisted === null ? 'Unknown' : persisted ? 'Persistent' : 'Best effort'} />
         <StatusRow label="Offline readiness" value={OFFLINE[offline]} warn={offline !== 'checking' && offline !== 'ready'} />
         <StatusRow label="Partner sync" value={syncLabel(props)} warn={paired && syncStatus.state === 'error'} />
@@ -168,6 +177,15 @@ export function UpdateCard(props: StatusProps) {
       {offline !== 'checking' && offline !== 'ready' && (
         <p className="text-xs text-warn">Stay online until the app files are cached. Finish any active workout before reopening or updating.</p>
       )}
+      <button type="button" className="btn-secondary w-full" disabled={checking || saving} onClick={async () => {
+        setValidation({ revision });
+        try {
+          await dbService.validateLocal();
+          setValidation({ revision, ok: true });
+        } catch {
+          setValidation({ revision, ok: false });
+        }
+      }}>{checking ? 'Validating…' : 'Validate local records'}</button>
       <BackupVerification key={backupAt} backupAt={backupAt} saving={saving} />
     </SettingsSection>
   );

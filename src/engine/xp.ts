@@ -38,9 +38,8 @@ export function levelFromXp(xp: number): LevelInfo {
  * XP is derived from history and badges on read, never stored, so it can't drift: edits, undo and imports
  * all stay consistent. Sets and PRs count for partial workouts too; the workout and weekly bonuses need a finished one.
  */
-export function computeXp(history: WorkoutSession[], profile: Pick<UserProfile, 'weeklyGoalSessions' | 'unlockedBadges'>): number {
+export function computeXp(history: WorkoutSession[], profile: Pick<UserProfile, 'weeklyGoalSessions' | 'unlockedBadges'>, derived = deriveHighlights(history)): number {
   const counted = history.filter(countsTowardStats);
-  const derived = deriveHighlights(history);
   let xp = 0;
   for (const session of counted) {
     const highlights = derived.get(session.sessionId);
@@ -54,8 +53,8 @@ export function computeXp(history: WorkoutSession[], profile: Pick<UserProfile, 
   return xp;
 }
 
-export const levelFor = (history: WorkoutSession[], profile: Pick<UserProfile, 'weeklyGoalSessions' | 'unlockedBadges'>): LevelInfo =>
-  levelFromXp(computeXp(history, profile));
+export const levelFor = (history: WorkoutSession[], profile: Pick<UserProfile, 'weeklyGoalSessions' | 'unlockedBadges'>, derived = deriveHighlights(history)): LevelInfo =>
+  levelFromXp(computeXp(history, profile, derived));
 
 export const BATTERY_LEVEL = 3;
 

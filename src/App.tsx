@@ -10,6 +10,7 @@ import { configureAccessory } from './engine/sessionEngine';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CustomWorkoutTemplate, RunSession, UserProfile, WorkoutSession } from './types';
 import { dbService } from './storage/db';
+import { applyPendingNotes, clearAllPendingNotes, hasPendingNotes, reconcilePendingNotes, subscribeNotes } from './lib/pendingNotes';
 import { useUnloggedInput } from './lib/usePendingInput';
 import { useWorkoutDraft } from './lib/useWorkoutDraft';
 import { DraftSaveError } from './components/DraftSaveError';
@@ -20,19 +21,17 @@ import {
   finalizeSession,
   logSet,
   makeSkippedSession,
-  setExerciseNote,
   addExtraExercise,
   addExtraSet,
   removeExtraSet,
   removeExtraExercise,
-  setSessionNote,
   swapExercise,
   clearSuggestedLoads,
   undoSet,
 } from './engine/sessionEngine';
 import { findAllComparableResults, generateSessionEncouragement, isVerifiedCycleComplete } from './engine/encouragement';
 import { exerciseNameFor, lowerSwapId, swapKey } from './program/swapOptions';
-import { BADGES, computeHighlights, computeStreak, evaluateBadges, evaluateDuoBadges, newlyUnlocked } from './engine/achievements';
+import { BADGES, computeHighlights, computeStreak, deriveHighlights, evaluateBadges, evaluateDuoBadges, newlyUnlocked } from './engine/achievements';
 import { levelBadges, levelFor } from './engine/xp';
 import { batteryDebuff } from './engine/debuff';
 import { useWakeLock } from './lib/wakeLock';
@@ -62,22 +61,24 @@ import { ActivityTab } from './components/ActivityTab';
 import { useCommunity } from './sync/useCommunity';
 import type { PublishItem } from './sync/community';
 import { runActivity, workoutActivity } from './engine/activity';
-import { composeBoard, snapshotFromHistory, weekKey, type PartnerSnapshot } from './engine/leaderboard';
+import { currentPlan } from './engine/partnerPlan';
+import { freshProgress } from './engine/livePartner';
+import { composeBoard, snapshotWithLive, snapshotFromHistory, weekKey, type PartnerSnapshot } from './engine/leaderboard';
 import { completedSetCount, plannedSetCount, meetsGoal, sessionCredit, validCompleted, weekStart } from './engine/sessionValidity';
 import { realignCalendar, rollMissed, rollOne } from './engine/rollover';
 import { dayLabel, markRollover, defaultSchedule, doneSlots, fromDateKey, missedCount, mondayOf, moveWorkout, nextWorkout, positionAfter, slotDate, todayKey, weekAgenda, weeksBehind, withTrainingDays, type NextWorkout, type Slot } from './engine/schedule';
 import { TrainingCalendar } from './components/TrainingCalendar';
 import { WeekStrip } from './components/WeekStrip';
 import { MoveSheet } from './components/MoveSheet';
-import { sendPlanNotice, fitPartnerPhoto, readPartnerPlan, clearPairing, describeKey, generatePairCode, getDeviceId, loadPairing, normalizePairCode, pullSnapshots, pushSnapshot, readCloudConfig, savePairing, saveSyncProfile, testConnection } from './sync/cloud';
+import { pairingMatches, sendPlanNotice, fitPartnerPhoto, readPartnerPlan, clearPairing, describeKey, generatePairCode, getDeviceId, loadPairing, normalizePairCode, pullSnapshots, pushSnapshot, readCloudConfig, savePairing, saveSyncProfile, testConnection } from './sync/cloud';
 import { clearPendingLoads, clearPendingSetEdits, clearAllPendingSetEdits, hasPendingSetEdits } from './lib/pendingSetEdits';
 import { useWallpaper } from './lib/useWallpaper';
 import { recapProgression } from './engine/recap';
 import { revealSetting } from './components/SettingsSections';
-import { TrainTogether, useRotation } from './components/LivePartner';
+import { TrainTogether, committedRotation, useRotation } from './components/LivePartner';
 import { TodayTab } from './components/TodayTab';
 import { ProgramTab } from './components/ProgramTab';
-import { ProgressTab } from './components/ProgressTab';
+import { ProgressTab, type HistoryView } from './components/ProgressTab';
 import { clearCornerDevices } from './lib/cornerDirect';
 import { useCorner } from './components/CornerSync';
 import { SettingsTab } from './components/SettingsTab';
@@ -113,13 +114,15 @@ type Tab = 'today' | 'program' | 'progress' | 'activity' | 'together' | 'setting
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('today');
-  React.useLayoutEffect(() => { window.scrollTo(0, 0); }, [tab]);
+  const historyView = useRef<HistoryView | null>(null);
   // A post to scroll to and open in Activity. `n` changes on every request so the same post can be opened again.
   const [activityFocus, setActivityFocus] = useState<{ id: string; n: number } | null>(null);
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [lockedId, setLockedId] = useState<string | null>(() => readLock());
   const workout = useWorkoutDraft();
-  const hasInput = useUnloggedInput(workout.activeSession);
+  const pendingNotes = React.useSyncExternalStore(subscribeNotes,
+    () => !!workout.activeSession && hasPendingNotes(workout.activeSession));
+  const hasInput = useUnloggedInput(workout.activeSession) || pendingNotes;
   const { activeSession, latest: activeSessionRef, save: persistActive } = workout;
   const [history, setHistory] = useState<WorkoutSession[]>([]);
   const [runs, setRuns] = useState<RunSession[]>([]);
@@ -129,6 +132,7 @@ export default function App() {
   const [pairing, setPairing] = useState(() => loadPairing());
   const [remote, setRemote] = useState<PartnerSnapshot[]>([]);
   // Storage that cannot be opened gets a recovery screen, not an endless "Loading…". `initAttempt` re-runs the open.
+  const [needsRepair, setNeedsRepair] = useState(false);
   const [initError, setInitError] = useState<string | null>(null);
   const [initAttempt, setInitAttempt] = useState(0);
   // A phone with no profiles shows the setup wizard; `profilesLoaded` tells "none yet" apart from "still loading".
@@ -167,6 +171,11 @@ export default function App() {
     () => (lock?.state === 'locked' ? profiles.find((item) => item.id === lock.id) ?? null : null),
     [profiles, lock],
   );
+
+  React.useLayoutEffect(() => {
+    if (historyView.current?.owner !== profile?.id) historyView.current = null;
+    window.scrollTo(0, tab === 'progress' ? historyView.current?.scrollY ?? 0 : 0);
+  }, [tab, profile?.id]);
 
   useWallpaper(profile?.wallpaper);
   const [controlTarget, setControlTarget] = useState<HTMLDivElement | null>(null);
@@ -209,11 +218,11 @@ export default function App() {
       lastBirthdayCelebrationYear: year,
       unlockedBadges: hasBadge ? profile.unlockedBadges : [...(profile.unlockedBadges ?? []), { id: 'birthday_gains', unlockedAt: Date.now() }],
     };
-    void dbService.saveProfile(updated).then(() => {
-      setProfiles((items) => items.map((item) => item.id === updated.id ? updated : item));
+    void dbService.saveProfile(updated, profile).then(committed => {
+      setProfiles((items) => items.map((item) => item.id === committed.id ? committed : item));
       feedback('badge');
       showToast(`Happy birthday, ${updated.name}! Birthday Gains unlocked.`, 'pr');
-    });
+    }).catch(error => showBanner((error as Error).message, true));
   }, [profile?.id, profile?.birthdayMonth, profile?.birthdayDay, profile?.lastBirthdayCelebrationYear]);
 
   useEffect(() => installTapHaptics(), []);
@@ -227,6 +236,7 @@ export default function App() {
 
   useEffect(() => {
     setInitError(null);
+    setNeedsRepair(false);
     void (async () => {
       try {
         await dbService.init();
@@ -236,7 +246,11 @@ export default function App() {
           if (navigator.storage?.persisted) setPersisted(await navigator.storage.persisted());
         } catch { /* unsupported */ }
         let stored = await dbService.getProfiles();
-        const aside = dbService.quarantinedCount();
+        if (!stored.length && await dbService.hasLocalRecords()) {
+          setNeedsRepair(true);
+          throw new Error('Local records were found, but no readable lifter profile could be opened.');
+        }
+        const aside = dbService.unreadableProfiles;
         if (aside > 0) showBanner(`${aside} unreadable profile${aside === 1 ? ' was' : 's were'} set aside. Your other data is fine.`, true);
         // One-time rename of the old placeholder names; any name the user chose is left alone.
         const renames: Record<string, [string, string]> = { 'partner-1': ['Partner 1', 'Lauren'], 'partner-2': ['Partner 2', 'Luis'] };
@@ -244,16 +258,14 @@ export default function App() {
           const [oldName, newName] = renames[item.id] ?? [];
           if (!oldName || item.name !== oldName) return item;
           const renamed = { ...item, name: newName };
-          await dbService.saveProfile(renamed);
-          return renamed;
+          return dbService.saveProfile(renamed, item);
         }));
         // One-time: give every profile a calendar, placed so its current training week is this calendar week.
         stored = await Promise.all(stored.map(async (item) => {
           if (item.schedule) return item;
           const past = await dbService.getSessionHistory(item.id, false);
           const withSchedule = { ...item, schedule: defaultSchedule(item, Date.now(), past) };
-          await dbService.saveProfile(withSchedule);
-          return withSchedule;
+          return dbService.saveProfile(withSchedule, item);
         }));
         setProfiles(stored);
         setProfilesLoaded(true);
@@ -306,54 +318,123 @@ export default function App() {
 
   // This phone's lifter is who it is locked to, so syncing never disagrees with the profile in use.
   const meId = profile?.id ?? null;
-  const pairingCode = pairing.profileId && pairing.profileId !== meId ? null : pairing.code;
+  const pairingCode = pairing.profileId === meId ? pairing.code : null;
   const paired = Boolean(cloudConfig && pairingCode && meId);
   const partnerPush = usePartnerPush(cloudConfig, pairingCode, deviceId, profile);
   const canAlternate = paired && profile?.shareLive !== false;
-  const rotation = useRotation(activeSession, canAlternate);
-  const live = { profiles, code: pairingCode, meId, slot: restSlotId, joinedAt: rotation.joinedAt, sessionId: activeSession?.sessionId };
+  const rotation = useRotation(activeSession, canAlternate, remote[0]);
+  const live = { code: pairingCode, meId, slot: restSlotId, partner: remote[0] };
   const latest = useRef(live);
   latest.current = live;
   const pullSequence = useRef(0);
 
-  /** Pushes this phone's stats-only snapshot, then pulls the partner's. Safe to call any time; failures just show a status. */
+  const partnerRequests = useRef(new AbortController());
+  const cachedSnapshot = useRef<{ key: string; value: PartnerSnapshot } | null>(null);
+  const invalidatePartner = () => {
+    partnerRequests.current.abort();
+    partnerRequests.current = new AbortController();
+    pullSequence.current++;
+    syncPending.current = false;
+    syncFailures.current = 0;
+    cachedSnapshot.current = null;
+  };
+
+  // Storage events cover other tabs. Also validate synchronously on every
+  // request because a suspended page may resume before its events arrive.
+  useEffect(() => {
+    const check = () => {
+      if (!meId) return; // During startup the stored lock can resolve before the profile list.
+      const stored = readLock() === meId ? loadPairing() : { code: null, profileId: null };
+      if (stored.code === pairing.code && stored.profileId === pairing.profileId) return;
+      invalidatePartner();
+      setPairing(stored);
+      setRemote([]);
+      setSyncStatus({ state: 'idle' });
+    };
+    check();
+    window.addEventListener('storage', check);
+    window.addEventListener('pageshow', check);
+    return () => {
+      window.removeEventListener('storage', check);
+      window.removeEventListener('pageshow', check);
+      invalidatePartner();
+    };
+  }, [pairing.code, pairing.profileId, lockedId, meId]);
+
+  const receiveSnapshots = (rows: PartnerSnapshot[]) => {
+    const others = rows.filter(item => item.deviceId !== deviceId);
+    setRemote(previous => JSON.stringify(previous) === JSON.stringify(others) ? previous : others);
+    return others.length;
+  };
+
+  /** Re-read the committed draft and consent under the device's publish lock.
+   * An inactive tab must neither overwrite a newer set nor revive a closed link. */
   const syncNow = async () => {
-    const { profiles: current, code, meId: me } = latest.current;
-    const mine = current.find((item) => item.id === me);
-    if (!cloudConfig || !code || !mine) return;
+    const { code, meId: me } = latest.current;
+    const { signal } = partnerRequests.current;
+    const current = () => !!me && !!code && !signal.aborted && latest.current.code === code && latest.current.meId === me &&
+      readLock() === me && pairingMatches(code, me);
+    if (!cloudConfig || !code || !me || !current()) return;
     if (syncing.current) { syncPending.current = true; return; }
     syncing.current = true;
     setSyncStatus((prev) => ({ ...prev, state: 'syncing' }));
     try {
-      const myHistory = await dbService.getSessionHistory(mine.id, false);
-      if (latest.current.code !== code || latest.current.meId !== mine.id) return;
-      const now = Date.now();
-      const focus = latest.current.sessionId === workout.committed.current?.sessionId ? latest.current : undefined;
-      const snapshot = await fitPartnerPhoto(snapshotFromHistory(mine, myHistory, now, deviceId, {
-        activeSession: workout.committed.current, slot: focus?.slot, joinedAt: focus?.joinedAt, pair: readPartnerPlan(code, mine.id),
-      }), mine);
-      if (latest.current.code !== code || latest.current.meId !== mine.id ||
-          latest.current.profiles.find(p => p.id === mine.id) !== mine) return;
-      await pushSnapshot(cloudConfig, code, snapshot);
-      if (latest.current.code !== code || latest.current.meId !== mine.id) return;
-      void sendPlanNotice(cloudConfig, code, mine.id, deviceId, snapshot.pair);
+      const publish = async () => {
+        if (!current()) return;
+        const revision = dbService.getRevision();
+        const [mine, draft] = await Promise.all([dbService.getProfile(me), dbService.getActiveSession(me)]);
+        if (!current()) return;
+        if (!mine || mine.id !== me) throw new Error('Check the linked profile on this phone.');
+        const now = Date.now();
+        const readPlan = () => {
+          const stored = readPartnerPlan(code, me);
+          return stored && currentPlan(stored, Date.now());
+        };
+        const pair = readPlan();
+        const key = JSON.stringify([code, mine, todayKey(now), pair, dbService.getHistoryRevision()]);
+        const cached = cachedSnapshot.current;
+        const base = cached?.key === key ? cached.value
+          : snapshotFromHistory(mine, await dbService.getSessionHistory(me, false), now, deviceId, { pair });
+        if (!current()) return;
+        cachedSnapshot.current = { key, value: base };
+        if (revision !== dbService.getRevision()) { syncPending.current = true; return; }
+        const slot = JSON.stringify(draft) === JSON.stringify(workout.committed.current) ? latest.current.slot : undefined;
+        const turn = mine.shareLive !== false ? committedRotation(draft, freshProgress(latest.current.partner?.progress, now)?.rotation) : undefined;
+        const rotation = localStorage.getItem('jnt2_train_together');
+        const snapshot = await fitPartnerPhoto(snapshotWithLive(base, mine, now, { activeSession: draft, slot, ...turn }), mine);
+        if (!current()) return;
+        if (revision !== dbService.getRevision() || JSON.stringify(pair) !== JSON.stringify(readPlan()) ||
+            rotation !== localStorage.getItem('jnt2_train_together')) {
+          syncPending.current = true;
+          return;
+        }
+        if (snapshot.taunt && now - snapshot.taunt.at > TAUNT_FRESH_MS) delete snapshot.taunt;
+        await pushSnapshot(cloudConfig, code, snapshot, fetch, signal);
+        if (!current()) return;
+        void sendPlanNotice(cloudConfig, code, me, deviceId, snapshot.pair, fetch, signal);
+        return snapshot;
+      };
+      const snapshot = navigator.locks
+        ? await navigator.locks.request('jnt2-partner-publish', { signal }, publish) : await publish();
+      if (!snapshot || !current()) return;
+      const now = snapshot.updatedAt;
       const lastPushed = { volumeLb: snapshot.volumeLb, sessions: snapshot.sessionsCompleted, partial: snapshot.partialSessions ?? 0, weekCount: snapshot.weekly[weekKey(weekStart(now))] ?? 0 };
       setSyncStatus((prev) => ({ ...prev, lastPushAt: now, lastPushed }));
       pullSequence.current++;
-      const all = await pullSnapshots(cloudConfig, code);
-      if (latest.current.code !== code || latest.current.meId !== mine.id) return;
-      const others = all.filter((item) => item.deviceId !== deviceId);
-      setRemote(others);
+      const all = await pullSnapshots(cloudConfig, code, fetch, signal);
+      if (!current()) return;
+      const remoteCount = receiveSnapshots(all);
       syncFailures.current = 0;
-      setSyncStatus({ state: 'ok', at: Date.now(), lastPushAt: now, lastPullAt: Date.now(), remoteCount: others.length, lastPushed });
+      setSyncStatus({ state: 'ok', at: Date.now(), lastPushAt: now, lastPullAt: Date.now(), remoteCount, lastPushed });
     } catch (error) {
-      if (latest.current.code !== code || latest.current.meId !== mine.id) return;
+      if (!current()) return;
       syncFailures.current += 1;
-      const message = typeof navigator !== 'undefined' && navigator.onLine === false ? 'Offline. Will retry when you are back online.' : (error as Error).message;
-      setSyncStatus((prev) => ({ ...prev, state: 'error', error: message, at: prev.at }));
+      const message = navigator.onLine === false ? 'Offline. Will retry when you are back online.'
+        : (error as Error).name === 'TimeoutError' ? 'Partner sync timed out. Retrying with the latest save.' : (error as Error).message;
+      setSyncStatus(prev => ({ ...prev, state: 'error', error: message }));
     } finally {
       syncing.current = false;
-      // A sync requested while one was running (for example a workout finishing) runs again with fresh data.
+      // A sync requested during an upload always re-reads the latest local state.
       if (syncPending.current) { syncPending.current = false; window.setTimeout(() => void syncNow(), 0); }
     }
   };
@@ -368,7 +449,7 @@ export default function App() {
   // Only committed changes trigger handoffs. Coalesce nearby set and focus changes.
   const publishing = canAlternate && activeSession && !activeSession.isEditingCompleted && !activeSession.isDemo;
   const liveKey = publishing
-    ? JSON.stringify([activeSession.sessionId, paused, restSlotId, rotation.joinedAt,
+    ? JSON.stringify([activeSession.sessionId, paused, restSlotId, rotation.joinedAt, rotation.handoff?.peerJoinedAt, rotation.handoff?.sequence,
       activeSession.exercises.map(row => [row.exerciseName, row.sets.length, row.sets.filter(set => set.completed).length])])
     : 'idle';
   const lastLive = useRef({ key: liveKey, at: 0 });
@@ -391,7 +472,7 @@ export default function App() {
     const refresh = () => { if (document.visibilityState === 'visible') void syncNow(); };
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('online', refresh);
-    const delay = publishing ? 30_000 : tab === 'together' ? 60_000 : 0;
+    const delay = publishing ? paused ? 55_000 : 35_000 : tab === 'together' ? 60_000 : 0;
     const timer = delay ? window.setInterval(() => {
       if (navigator.onLine && !syncFailures.current) refresh();
     }, delay) : undefined;
@@ -400,29 +481,41 @@ export default function App() {
       window.removeEventListener('online', refresh);
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [paired, tab, publishing]);
+  }, [paired, tab, publishing, paused]);
 
   // Lightweight pulls keep the other phone up to date without resending history
   // on every tick. Never replace the result of a newer sync or a different pair.
   useEffect(() => {
     if (!paired || !pairingCode || !cloudConfig || (tab !== 'together' && !rotation.joinedAt)) return;
-    let pulling = false;
+    const { signal } = partnerRequests.current;
+    const current = () => !!meId && !signal.aborted && latest.current.code === pairingCode && latest.current.meId === meId &&
+      readLock() === meId && pairingMatches(pairingCode, meId);
+    let stopped = false;
+    let timer: number;
+    let unchanged = 0;
     const poll = async () => {
-      if (pulling || syncing.current || syncFailures.current || document.hidden || !navigator.onLine) return;
-      const sequence = ++pullSequence.current;
-      pulling = true;
+      if (stopped || !current()) return;
       try {
-        const rows = await pullSnapshots(cloudConfig, pairingCode);
-        if (sequence !== pullSequence.current || latest.current.code !== pairingCode || latest.current.meId !== meId) return;
-        setRemote(rows.filter(row => row.deviceId !== deviceId));
+        if (syncing.current || syncFailures.current || document.hidden || !navigator.onLine) return;
+        const sequence = ++pullSequence.current;
+        const rows = await pullSnapshots(cloudConfig, pairingCode, fetch, signal);
+        if (stopped || sequence !== pullSequence.current || !current()) return;
+        const peer = rows.find(item => item.deviceId !== deviceId);
+        unchanged = JSON.stringify(peer) === JSON.stringify(latest.current.partner) ? unchanged + 1 : 0;
+        receiveSnapshots(rows);
       } catch {
-        if (sequence === pullSequence.current && !syncing.current) void syncNow();
-      } finally { pulling = false; }
+        if (!stopped && current() && !syncing.current) void syncNow();
+      } finally {
+        // Back off while waiting or idle. An active handoff restores the fast cadence.
+        const peer = freshProgress(latest.current.partner?.progress, Date.now());
+        const delay = !rotation.joinedAt ? 6_000 : paused || peer?.paused ? 8_000
+          : !peer?.rotation || unchanged >= 3 ? 6_000 : 2_500;
+        if (!stopped && current()) timer = window.setTimeout(poll, delay);
+      }
     };
     void poll();
-    const timer = window.setInterval(poll, rotation.joinedAt ? 2500 : 6000);
-    return () => { window.clearInterval(timer); pullSequence.current++; };
-  }, [paired, pairingCode, meId, tab, rotation.joinedAt, cloudConfig, deviceId]);
+    return () => { stopped = true; window.clearTimeout(timer); pullSequence.current++; };
+  }, [paired, pairingCode, meId, tab, rotation.joinedAt, paused, cloudConfig, deviceId]);
 
   // Failed syncs recover without a manual button. Back off from 15 seconds to at most five minutes.
   useEffect(() => {
@@ -489,7 +582,8 @@ export default function App() {
   };
 
   const battery = useMemo(() => (profile ? batteryDebuff(history, profile.weeklyGoalSessions ?? 4) : null), [history, profile?.weeklyGoalSessions]);
-  const myLevel = useMemo(() => (profile ? levelFor(history, profile).level : 1), [history, profile]);
+  const historyHighlights = useMemo(() => deriveHighlights(history), [history]);
+  const myLevel = useMemo(() => (profile ? levelFor(history, profile, historyHighlights).level : 1), [history, profile, historyHighlights]);
 
   // A taunt is a canned line chosen on one phone and shown on the other, carried in the sync snapshot.
   const sendTaunt = (tauntId: number) => {
@@ -497,7 +591,7 @@ export default function App() {
     const wait = (profile.taunt?.at ?? 0) + TAUNT_COOLDOWN_MS - Date.now();
     if (wait > 0) { showToast(`Easy, champ. Another taunt in ${Math.ceil(wait / 60_000)} min.`); return; }
     haptic('pr');
-    notifyPartner(cloudConfig, pairingCode, deviceId, 'taunt');
+    if (pairingCode && pairingMatches(pairingCode, profile.id)) notifyPartner(cloudConfig, pairingCode, deviceId, 'taunt');
     void updateProfile({ ...profile, taunt: { id: tauntId, at: Date.now() } });
     showToast('Taunt sent');
   };
@@ -531,14 +625,15 @@ export default function App() {
     const fresh = newlyUnlocked(evaluateDuoBadges(side(mine), partners.map(side)), profile.unlockedBadges);
     if (!fresh.length) return;
     const saved = { ...profile, unlockedBadges: [...(profile.unlockedBadges ?? []), ...fresh] };
-    void dbService.saveProfile(saved).then(() => {
-      setProfiles((items) => items.map((item) => (item.id === saved.id ? saved : item)));
+    void dbService.saveProfile(saved, profile).then(committed => {
+      setProfiles((items) => items.map((item) => (item.id === committed.id ? committed : item)));
       showToast(`Badge unlocked: ${BADGES.find((badge) => badge.id === fresh[0].id)?.name ?? 'Duo badge'}`);
       feedback('badge');
-    });
+    }).catch(error => showBanner((error as Error).message, true));
   }, [leaderboard, profile?.id, profile?.unlockedBadges]);
 
   const detachPhone = () => {
+    invalidatePartner();
     if (pairing.code && cloudConfig && partnerPush.configured) {
       void disablePush({ config: cloudConfig, code: pairing.code, deviceId }).catch(() =>
         showBanner('Phone unlinked locally. Could not remove its notification registration while offline.', true));
@@ -939,17 +1034,39 @@ export default function App() {
   const handleRemoveExtraSet = (slotId: string, setId: string) => { void changeExtras((session) => removeExtraSet(session, slotId, setId)); };
   const handleRemoveExtra = (slotId: string) => { void changeExtras((session) => removeExtraExercise(session, slotId)); };
 
-  const handleExerciseNote = async (slotId: string, text: string) => {
+  const flushNotes = () => {
     const current = activeSessionRef.current;
-    if (!current) return;
-    try { await persistActive(setExerciseNote(current, slotId, text)); } catch (error) { showBanner((error as Error).message, true); }
+    if (!current || isWorkoutPaused(current) || workout.failure) return;
+    const next = applyPendingNotes(current);
+    if (next === current) {
+      if (!workout.busy.current) reconcilePendingNotes(current);
+      return;
+    }
+    try { void persistActive(next); }
+    catch (error) { showBanner((error as Error).message, true); }
   };
-
-  const handleSessionNote = async (text: string) => {
-    const current = activeSessionRef.current;
-    if (!current) return;
-    try { await persistActive(setSessionNote(current, text)); } catch (error) { showBanner((error as Error).message, true); }
-  };
+  const savePendingNotes = React.useEffectEvent(flushNotes);
+  useEffect(() => {
+    if (!pendingNotes || isWorkoutPaused(activeSession)) return;
+    // Reset the debounce without rerendering the entire workout for each letter.
+    let timer: number;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(savePendingNotes, 800);
+    };
+    const unsubscribe = subscribeNotes(schedule);
+    schedule();
+    const exit = () => savePendingNotes();
+    const visibility = () => { if (document.hidden) exit(); };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', exit);
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', exit);
+    };
+  }, [pendingNotes, activeSession, workout.failure]);
 
   const handleToggleWarmup = async (slotId: string, stepId: string) => {
     const current = activeSessionRef.current;
@@ -1026,7 +1143,7 @@ export default function App() {
     if (!profile || !current || isWorkoutPaused(current)) return;
     let completed: WorkoutSession;
     try {
-      completed = finalizeSession(stopWorkoutTimer(current));
+      completed = finalizeSession(stopWorkoutTimer(applyPendingNotes(current)));
     } catch (error) {
       showBanner((error as Error).message, true);
       return;
@@ -1046,6 +1163,7 @@ export default function App() {
       currentSession: completed,
       weeklyGoalSessions: profile.weeklyGoalSessions,
     });
+    const highlights = computeHighlights(completed, history);
     // A finished workout gets a personal coach note (the 48-session cycle message keeps its own wording).
     if (celebrate && profile.tone !== 'off' && !isVerifiedCycleComplete(completed, history)) {
       const goal = profile.weeklyGoalSessions ?? 4;
@@ -1060,7 +1178,7 @@ export default function App() {
         weeklyGoal: goal,
         session: completed,
         isFirstWorkout: !others.some(validCompleted),
-        highlights: computeHighlights(completed, history),
+        highlights,
         streak: streakNow,
         weeklyGoalNewlyMet: meetsGoal(streakNow.weeklyCount, goal) && !meetsGoal(streakNow.weeklyCount - 1, goal),
         partnerName: trainedToday?.name,
@@ -1071,6 +1189,7 @@ export default function App() {
       const { result, updatedHistory } = await workout.transition(async () => {
         const saved = await workout.write(() => dbService.completeAndAdvance(completed, profile, positionAfter(cycleHistory, completed), current));
         clearPendingSetEdits(current);
+        reconcilePendingNotes(current, true);
         const rows = await historyAfterCommit(saved.session);
         setProfiles(items => items.map(item => item.id === saved.profile.id ? saved.profile : item));
         workout.adopt(null);
@@ -1080,14 +1199,14 @@ export default function App() {
 
       if (!wasEditing && completed.status !== 'skipped') {
         const goal = savedProfile.weeklyGoalSessions ?? 4;
+        const updatedHighlights = deriveHighlights(updatedHistory);
         let newBadges: typeof BADGES = [];
         if (celebrate) {
-          const unlocked = newlyUnlocked([...evaluateBadges(completed, history, goal), ...levelBadges(levelFor(updatedHistory, savedProfile).level)], savedProfile.unlockedBadges);
+          const unlocked = newlyUnlocked([...evaluateBadges(completed, history, goal), ...levelBadges(levelFor(updatedHistory, savedProfile, updatedHighlights).level)], savedProfile.unlockedBadges);
           if (unlocked.length) {
             const rewarded = { ...savedProfile, unlockedBadges: [...(savedProfile.unlockedBadges ?? []), ...unlocked] };
             try {
-              await dbService.saveProfile(rewarded);
-              savedProfile = rewarded;
+              savedProfile = await dbService.saveProfile(rewarded, savedProfile);
               newBadges = BADGES.filter((badge) => unlocked.some((item) => item.id === badge.id));
             } catch {
               showBanner('Workout saved. Badge changes could not be saved.', true);
@@ -1096,15 +1215,14 @@ export default function App() {
         }
         let alert: ReturnType<typeof queueWorkoutAlert> = undefined;
         if (celebrate && cloudConfig && pairingCode) {
-          const pr = computeHighlights(completed, history).results.find((result) => result.kind === 'all_time_pr');
+          const pr = highlights.results.find((result) => result.kind === 'all_time_pr');
           alert = queueWorkoutAlert({ config: cloudConfig, code: pairingCode, deviceId, profileId: profile.id },
             result.session, wasEditing, pr?.exerciseName, newBadges[0]?.name);
         }
         const nextTitle = savedProfile.cycleCompleted ? undefined : getDayPrescription(savedProfile.currentWeek, savedProfile.currentDay, savedProfile).title;
-        const highlights = computeHighlights(completed, history);
         const streak = computeStreak(updatedHistory, goal);
-        const levelBefore = levelFor(history, profile);
-        const levelAfter = levelFor(updatedHistory, savedProfile);
+        const levelBefore = levelFor(history, profile, historyHighlights);
+        const levelAfter = levelFor(updatedHistory, savedProfile, updatedHighlights);
         const posted = community.signedIn ? workoutActivity(completed, history, streak.streakWeeks) : null;
         setSummary({
           receipt: {
@@ -1181,6 +1299,7 @@ export default function App() {
       await workout.transition(async () => {
         await workout.write(() => dbService.clearActiveSession(profile.id, current));
         clearPendingSetEdits(current);
+        reconcilePendingNotes(current, true);
         workout.adopt(null);
       });
       showBanner('Active draft discarded.');
@@ -1206,8 +1325,19 @@ export default function App() {
 
   const updateProfile = async (updated: UserProfile) => {
     try {
-      await dbService.saveProfile(updated);
-      setProfiles((items) => items.map((item) => item.id === updated.id ? updated : item));
+      const expected = profiles.find(item => item.id === updated.id);
+      if (!expected) throw new Error('This profile is no longer available. Reopen the app.');
+      const saved = await dbService.saveProfile(updated, expected);
+      setProfiles(items => items.map(item => item.id === saved.id ? saved : item));
+      // A different tab may have advanced while this preference was open.
+      // Refresh the calendar as well as the pointer without touching a live draft.
+      if (saved.id === profile?.id && (saved.currentDay !== expected.currentDay || saved.currentWeek !== expected.currentWeek
+          || saved.cycleId !== expected.cycleId || saved.cycleCompleted !== expected.cycleCompleted)) {
+        const revision = dbService.getHistoryRevision();
+        void dbService.getSessionHistory(saved.id, true).then(rows => {
+          if (readLock() === saved.id && revision === dbService.getHistoryRevision()) setHistory(rows);
+        }).catch(() => showBanner('Setting saved. Reopen the app to refresh your calendar.', true));
+      }
       return true;
     } catch (error) {
       showBanner((error as Error).message, true);
@@ -1375,8 +1505,7 @@ export default function App() {
         result = await result.replace();
       }
       if (result.success && replacing) {
-        clearAllPendingSetEdits();
-        clearPendingActivity();
+        // The import transaction has already reconciled private inputs.
         delivery?.reload();
         setLastReceipt(null);
         clearCorner();
@@ -1415,17 +1544,22 @@ export default function App() {
     return (
       <StorageRecovery
         message={initError}
+        onRepair={needsRepair ? async text => {
+          await dbService.repairProfiles(text);
+          setInitAttempt(n => n + 1);
+        } : undefined}
         onRetry={() => setInitAttempt((n) => n + 1)}
         onExportRaw={async () => { await exportTextFile(`jnt2-raw-data-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportRaw()); }}
-        onStartFresh={async () => { await clearCornerDevices(); await dbService.resetAll(); releasePhone(); clearAllPendingSetEdits(); clearPendingActivity(); window.location.reload(); }}
+        onStartFresh={async () => { await clearCornerDevices(); await dbService.resetAll(); releasePhone(); clearAllPendingSetEdits(); clearAllPendingNotes(); clearPendingActivity(); window.location.reload(); }}
       />
     );
   }
 
   if (profilesLoaded && isMobileBrowser()) {
     return <MobileInstallGate hasData={profiles.length > 0} onExport={async () => {
+      const revision = dbService.getRevision();
       const outcome = await exportTextFile(`jnt2-browser-transfer-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportBackup());
-      if (outcome !== 'cancelled') recordBackup();
+      if (outcome !== 'cancelled') recordBackup(Date.now(), revision);
     }} />;
   }
 
@@ -1443,7 +1577,7 @@ export default function App() {
       <Onboarding
         onCancel={addingProfile ? () => setAddingProfile(false) : undefined}
         onDone={async (created) => {
-          await dbService.saveProfile(created);
+          await dbService.saveProfile(created, null);
           setProfiles((items) => [...items, created]);
           setAddingProfile(false);
         }}
@@ -1458,7 +1592,7 @@ export default function App() {
         history={history}
         onCancel={() => setNewCycleOpen(false)}
         onStart={async (next) => {
-          await dbService.startNewCycle(next, profileCycleId(profile));
+          await dbService.startNewCycle(next, profileCycleId(profile), profile);
           setProfiles((items) => items.map((item) => (item.id === next.id ? next : item)));
           setNewCycleOpen(false);
           setTab('today');
@@ -1477,7 +1611,7 @@ export default function App() {
     <div className="coast-app" data-logging={Boolean(activeSession) && tab === 'today'}>
       {paused && activeSession && !workout.failure && <PausedWorkout session={activeSession} busy={workout.saving} onResume={() => void changePause(false)} />}
       {workout.failure && <DraftSaveError failure={workout.failure} current={activeSession} onReload={workout.reload} />}
-      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={paired} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); window.setTimeout(() => revealSetting('backups'), 150); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
+      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={paired} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt, Date.now(), undefined, runs, dbService.getRevision())} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); window.setTimeout(() => revealSetting('backups'), 150); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
       <header className="coast-top">
         <nav aria-label="Primary navigation">
           <div className="coast-bar">
@@ -1486,7 +1620,7 @@ export default function App() {
             <div className="coast-status">
               <OfflineIndicator />
               <span role="status" aria-label="Workout save status" className={workout.failure ? 'text-bad' : undefined}>
-                {workout.failure ? 'Unsaved changes' : workout.saving ? 'Saving…' : hasInput ? 'Unlogged input' : activeSession ? 'Saved on this device' : null}
+                {workout.failure ? 'Unsaved changes' : workout.saving ? 'Saving…' : pendingNotes ? 'Unsaved note' : hasInput ? 'Unlogged input' : activeSession ? 'Saved on this device' : null}
               </span>
               {profile && (
                 <div className="coast-lifter" aria-label={`Signed in as ${profile.name}`}>
@@ -1528,7 +1662,7 @@ export default function App() {
           partner={remote[0]} rotation={rotation} interrupted={syncStatus.state === 'error' || !navigator.onLine} />}
         {tab === 'today' && <TodayTab controlTarget={controlTarget} onSaveEquipment={saveEquipment} onPair={changePair} key={profile?.id}
           saving={workout.saving} onViewChange={changeWorkoutView} restMountRef={setRestMount} onRestSlotChange={setRestSlotId}
-          onOpenProgram={() => setTab('program')} onOpenProgress={() => setTab('progress')} extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onPause={slotId => void changePause(true, slotId)} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
+          onOpenProgram={() => setTab('program')} onOpenProgress={() => setTab('progress')} extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onSaveNotes={flushNotes} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onPause={slotId => void changePause(true, slotId)} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
         {tab === 'program' && (
           <>
           <h1 className="coast-title">Program</h1>
@@ -1540,7 +1674,7 @@ export default function App() {
           </div>
           </>
         )}
-        {tab === 'progress' && <ProgressTab onSaveEquipment={saveEquipment} onUpdateProfile={updateProfile} profile={profile} history={history} runs={runs} onEditSession={editCompletedSession} onDeleteRun={(id) => void handleDeleteRun(id)} onDeleteSession={async (id, demo) => {
+        {tab === 'progress' && <ProgressTab view={historyView} derived={historyHighlights} onSaveEquipment={saveEquipment} onUpdateProfile={updateProfile} profile={profile} history={history} runs={runs} onEditSession={editCompletedSession} onDeleteRun={(id) => void handleDeleteRun(id)} onDeleteSession={async (id, demo) => {
           if (activeSessionRef.current?.sessionId === id) return showBanner('Finish or discard your edits before deleting that workout.', true);
           if (!profile || !window.confirm('Delete this session record? This cannot be undone.')) return;
           try {
@@ -1567,8 +1701,9 @@ export default function App() {
             syncStatus={syncStatus} paired={paired} configured={Boolean(cloudConfig)} saving={workout.saving} failed={!!workout.failure} pending={hasInput} /></>} profiles={profiles} activeProfileId={profile?.id ?? ''} activeSession={activeSession} onSwitchUser={switchUser} onAddProfile={() => { if (!workout.busy.current) setAddingProfile(true); }} onStartNewCycle={activeSession || workout.saving ? undefined : () => setNewCycleOpen(true)} onUpdateProfile={updateProfile} onExportBackup={async () => {
           if (workout.busy.current) return showBanner('Wait for the workout to save before exporting.', true);
           try {
+            const revision = dbService.getRevision();
             const outcome = await exportTextFile(`jnt2-backup-${new Date().toISOString().slice(0, 10)}.json`, await dbService.exportBackup());
-            if (outcome !== 'cancelled') { recordBackup(); setBackupAt(Date.now()); showToast(outcome === 'shared' ? 'Backup shared' : 'Backup download started'); }
+            if (outcome !== 'cancelled') { recordBackup(Date.now(), revision); setBackupAt(Date.now()); showToast(outcome === 'shared' ? 'Backup shared' : 'Backup download started'); }
           } catch (error) { showBanner((error as Error).message, true); }
         }} onImportBackup={restoreBackup} backupInfo={{
           persisted, lastBackupAt: backupAt, canRestore: canUndoImport, onRestore: () => restoreBackup(),

@@ -1,14 +1,16 @@
 import type { BackupExportData } from '../types';
 import { sameStoredValue } from './sameStoredValue';
+import { switchPrivateEntries } from './privateInputs';
 import { RECOVERY_STORE } from './realignment';
 
 const collections = ['profiles', 'sessions', 'activeSessions', 'runs'] as const;
 type Collection = typeof collections[number];
 export type BackupRows = Pick<BackupExportData, Collection>;
-export type BackupMode = 'export' | 'reject-duplicates' | 'replace-all' | 'undo';
+export type BackupMode = 'export' | 'repair' | 'reject-duplicates' | 'replace-all' | 'undo';
 const undoKey = 'pre_import_snapshot';
 type ScheduleCopy = [IDBValidKey, unknown];
-type ImportCopy = { backup: BackupExportData; schedules: ScheduleCopy[] };
+type Entries = [string, string][];
+type ImportCopy = { inputs?: Entries; backup: BackupExportData; schedules: ScheduleCopy[] };
 
 function read<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -51,7 +53,7 @@ function merged(before: BackupRows, data: BackupRows): BackupRows {
   };
 }
 
-type Plan<T> = { result: T; write?: BackupRows; preserve?: BackupExportData };
+type Plan<T> = { inputs?: Entries; result: T; write?: BackupRows; preserve?: BackupExportData };
 type Prepare<T> = (before: BackupRows, undo?: unknown) => Plan<T>;
 
 // Older builds kept a plain JSON file in localStorage, even on devices using IndexedDB.
@@ -68,12 +70,13 @@ export async function hasImportCopy(db: IDBDatabase | null, prefix: string): Pro
   try { return Boolean(localStorage.getItem(prefix + '_' + undoKey)); } catch { return false; }
 }
 
-async function processIndexedDB<T>(tx: IDBTransaction, prefix: string, mode: BackupMode, prepare: Prepare<T>): Promise<T> {
+async function processIndexedDB<T>(tx: IDBTransaction, prefix: string, mode: BackupMode, prepare: Prepare<T>, onRollback: (undo: () => void) => void): Promise<T> {
   const before = await rowsIn(tx);
   const replace = mode === 'replace-all' || mode === 'undo';
   const recovery = replace ? tx.objectStore(RECOVERY_STORE) : undefined;
   const copy: ImportCopy | undefined = mode === 'undo' ? await read(recovery!.get(undoKey)) : undefined;
-  const plan = prepare(before, mode === 'undo' ? (copy ? copy.backup : legacyCopy(prefix)) : undefined);
+  const legacy = mode === 'undo' && !copy ? legacyCopy(prefix) as (BackupExportData & { inputs?: Entries }) | undefined : undefined;
+  const plan = prepare(before, copy?.backup ?? legacy);
   if (!plan.write) return plan.result;
 
   if (recovery) {
@@ -88,7 +91,7 @@ async function processIndexedDB<T>(tx: IDBTransaction, prefix: string, mode: Bac
     }
     recovery.clear();
     if (plan.preserve) {
-      const snapshot: ImportCopy = { backup: plan.preserve, schedules };
+      const snapshot: ImportCopy = { backup: plan.preserve, schedules, inputs: plan.inputs };
       recovery.put(snapshot, undoKey);
       if (!sameStoredValue(await read(recovery.get(undoKey)), snapshot)) {
         throw new Error('The pre-import copy could not be verified. No data was replaced.');
@@ -112,13 +115,15 @@ async function processIndexedDB<T>(tx: IDBTransaction, prefix: string, mode: Bac
   // clones must match the saved realignment proof, including absent schema fields.
   const write = copy ? copy.backup : plan.write;
   for (const name of collections) {
+    if (mode === 'repair' && name !== 'profiles') continue;
     const store = tx.objectStore(name);
     if (replace) store.clear();
     for (const row of write[name]) {
-      if (replace) store.put(row); else store.add(row);
+      if (replace || mode === 'repair') store.put(row); else store.add(row);
     }
   }
-  verify(replace ? write : merged(before, write), await rowsIn(tx));
+  verify(replace || mode === 'repair' ? write : merged(before, write), await rowsIn(tx));
+  if (plan.inputs) onRollback(switchPrivateEntries(plan.inputs, write, copy?.inputs ?? legacy?.inputs));
   return plan.result;
 }
 
@@ -132,7 +137,8 @@ function processFallback<T>(prefix: string, mode: BackupMode, prepare: Prepare<T
     return [name, values];
   })) as BackupRows;
   const before = rows();
-  const plan = prepare(before, mode === 'undo' ? legacyCopy(prefix) : undefined);
+  const legacy = mode === 'undo' ? legacyCopy(prefix) as (BackupExportData & { inputs?: Entries }) | undefined : undefined;
+  const plan = prepare(before, legacy);
   if (!plan.write) return plan.result;
   const next = mode === 'reject-duplicates' ? merged(before, plan.write) : plan.write;
   const prior = new Map<string, string | null>();
@@ -144,10 +150,13 @@ function processFallback<T>(prefix: string, mode: BackupMode, prepare: Prepare<T
     if (localStorage.getItem(k) !== value) throw new Error('Could not verify the local save.');
   };
   try {
-    if (plan.preserve) write(undoKey, JSON.stringify(plan.preserve));
-    for (const name of collections) write(name, JSON.stringify(next[name]));
+    if (plan.preserve) write(undoKey, JSON.stringify({ ...plan.preserve, inputs: plan.inputs }));
+    for (const name of collections) {
+      if (mode !== 'repair' || name === 'profiles') write(name, JSON.stringify(next[name]));
+    }
     verify(next, rows());
     if (mode === 'undo') write(undoKey, null);
+    if (plan.inputs) switchPrivateEntries(plan.inputs, next, legacy?.inputs);
   } catch (error) {
     for (const [k, value] of [...prior].reverse()) {
       if (value === null) localStorage.removeItem(k); else localStorage.setItem(k, value);
@@ -173,12 +182,16 @@ export function withBackupStore<T>(db: IDBDatabase | null, prefix: string, mode:
       }
       resolve(result);
     };
-    tx.onabort = () => reject(failure ?? tx.error ?? new Error('Storage transaction aborted. No data was replaced.'));
+    let rollback: (() => void) | undefined;
+    tx.onabort = () => {
+      try { rollback?.(); } catch (error) { reject(error); return; }
+      reject(failure ?? tx.error ?? new Error('Storage transaction aborted. No data was replaced.'));
+    };
     processIndexedDB(tx, prefix, mode, (before, undo) => {
       const plan = prepare(before, undo);
       wrote = Boolean(plan.write);
       return plan;
-    }).then(value => { result = value; }, error => {
+    }, undo => { rollback = undo; }).then(value => { result = value; }, error => {
       failure = error;
       try { tx.abort(); } catch { reject(error); }
     });

@@ -11,7 +11,7 @@ import { LivePartner } from './LivePartner';
 import { TrainingTogether } from './TrainingTogether';
 import type { PairingUi } from './TogetherTab';
 import { meetingState, partnerMilestones, sharedPlan, type MonthRecap, type PartnerPlan, type SharedPlan } from '../engine/partnerPlan';
-import { readPartnerPlan, storePartnerPlan } from '../sync/cloud';
+import { PLAN_CHANGED, planDelivery, readPartnerPlan, storePartnerPlan } from '../sync/cloud';
 
 interface CalendarProps {
   profile: UserProfile;
@@ -68,8 +68,13 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
   useEffect(() => {
     if (!code) return;
     const reload = () => setPlan(readPartnerPlan(code, profile.id));
+    const refresh = () => refreshTime(n => n + 1);
     window.addEventListener('storage', reload);
-    return () => window.removeEventListener('storage', reload);
+    window.addEventListener(PLAN_CHANGED, refresh);
+    return () => {
+      window.removeEventListener('storage', reload);
+      window.removeEventListener(PLAN_CHANGED, refresh);
+    };
   }, [code, profile.id]);
   const [previous, setPrevious] = useState(false);
   const now = Date.now();
@@ -88,6 +93,10 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
   const recap = previous ? mine.previous : mine.current;
   const theirs = [other?.current, other?.previous].find(entry => entry?.month === recap.month);
   const meeting = meetingState(plan, other, now);
+  // A closed proposal must disappear from both columns, even before the
+  // partner has synced a replacement.
+  const mineOnCalendar = meeting.mine ? mine : { ...mine, proposedAt: undefined };
+  const otherOnCalendar = !other || meeting.other ? other : { ...other, proposedAt: undefined };
   function openOptions(date = '') {
     setFeedback('');
     setCalendarFeedback('');
@@ -108,7 +117,7 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
       return false;
     }
     setPlan(readPartnerPlan(code, profile.id));
-    report((message ?? (next ? 'Sharing enabled.' : 'Sharing off.')) + ' Changes appear on the other phone after sync.');
+    report(message ?? (next ? 'Sharing enabled.' : 'Sharing off.'));
     void onSync?.();
     return true;
   }
@@ -122,7 +131,7 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
   }
 
   return <>
-    <TrainingTogether name={otherName} plan={plan} meeting={meeting} pairing={pairing} feedback={feedback}
+    <TrainingTogether name={otherName} plan={plan} meeting={meeting} remotePlan={other} delivery={code ? planDelivery(code, profile.id) : undefined} pairing={pairing} feedback={feedback}
       save={savePlan} onSync={onSync} day={day} open={openOptions} close={() => setDay(undefined)} />
     {code && partner && <LivePartner partner={partner} />}
     {code && partner && <PartnerTimeline key={partner.deviceId} profile={profile} history={history} partner={partner} code={code} />}
@@ -142,8 +151,8 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
                 {name} {Number(date.slice(-2))}<CalendarPlus aria-hidden size={14} />
               </button>}
             </th>
-            {calendarDay(date, codes[index], mine, index === rolloverIndex)}
-            {calendarDay(date, otherCodes?.[index], other, index === partner?.rolloverIndex)}
+            {calendarDay(date, codes[index], mineOnCalendar, index === rolloverIndex)}
+            {calendarDay(date, otherCodes?.[index], otherOnCalendar, index === partner?.rolloverIndex)}
           </tr>;
         })}</tbody>
       </table>

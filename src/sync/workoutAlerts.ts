@@ -1,6 +1,6 @@
 import type { WorkoutSession } from '../types';
 import { callPush } from './push';
-import { loadPairing, type CloudConfig } from './cloud';
+import { pairingMatches, type CloudConfig } from './cloud';
 
 const KEY = 'jnt2_workout_alerts';
 type Recipient = { config: CloudConfig; code: string; deviceId: string; profileId: string };
@@ -45,8 +45,7 @@ function store({ code, deviceId, profileId }: Recipient, events: Event[]) {
 }
 
 function current(owner: Recipient) {
-  const pairing = loadPairing();
-  return owner.code === pairing.code && (!pairing.profileId || owner.profileId === pairing.profileId);
+  return pairingMatches(owner.code, owner.profileId);
 }
 
 async function attempt(owner: Recipient, event: Event, fetchImpl: typeof fetch) {

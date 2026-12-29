@@ -1,3 +1,4 @@
+import { initializeSettingsDisplay } from './SettingsSections';
 import { Brand } from './Brand';
 import { useMemo, useState } from 'react';
 import type { EncouragementTone, Gender, TrainingMaxKey, UserProfile, WeightUnit } from '../types';
@@ -50,7 +51,7 @@ export function Onboarding({ onDone, onCancel }: Props) {
 
   const canAdvance = [
     input.name.trim().length > 0 && (input.gender === 'male' || input.gender === 'female'),
-    input.barbellWeight >= 0 && input.equipmentIncrement > 0,
+    input.barbellWeight >= 0 && input.equipmentIncrement >= 0.1,
     REQUIRED_TRAINING_MAXES.every(({ key }) => tmProblem(input.trainingMaxes[key], input.unit)?.level !== 'error'),
     new Set(input.trainingDays).size === 4,
     problems.length === 0,
@@ -60,7 +61,7 @@ export function Onboarding({ onDone, onCancel }: Props) {
     if (!profile) return;
     setSaving(true);
     setError(null);
-    try { await onDone(profile); } catch (e) { setError((e as Error).message); setSaving(false); }
+    try { await onDone(profile); initializeSettingsDisplay(profile.id); } catch (e) { setError((e as Error).message); setSaving(false); }
   };
 
   return (
@@ -105,10 +106,10 @@ export function Onboarding({ onDone, onCancel }: Props) {
             <>
               <p className="text-sm text-ink-2">Used to work out plates and to round your loads to weights you can actually load.</p>
               <label className="block text-xs uppercase font-bold text-muted">Barbell weight ({input.unit})
-                <input type="number" inputMode="decimal" min="0" value={input.barbellWeight} onChange={(e) => set({ barbellWeight: Number(e.target.value) })} className="field mt-1 normal-case" />
+                <input type="number" inputMode="decimal" min="0" step="any" value={Number.isFinite(input.barbellWeight) ? input.barbellWeight : ''} onChange={(e) => set({ barbellWeight: e.target.valueAsNumber })} className="field mt-1 normal-case" />
               </label>
               <label className="block text-xs uppercase font-bold text-muted">Smallest jump between loads ({input.unit})
-                <input type="number" inputMode="decimal" min="0.25" step="0.25" value={input.equipmentIncrement} onChange={(e) => set({ equipmentIncrement: Number(e.target.value) })} className="field mt-1 normal-case" />
+                <input type="number" inputMode="decimal" min="0.1" step="any" value={Number.isFinite(input.equipmentIncrement) ? input.equipmentIncrement : ''} onChange={(e) => set({ equipmentIncrement: e.target.valueAsNumber })} className="field mt-1 normal-case" />
               </label>
               <p className="text-xs text-muted">{input.unit === 'lb' ? 'A standard bar is 45 lb, and the smallest plate pair is usually a 5 lb jump.' : 'A standard bar is 20 kg, and the smallest plate pair is usually a 2.5 kg jump.'}</p>
             </>

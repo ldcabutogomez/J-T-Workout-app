@@ -1,3 +1,4 @@
+import { privateEntries, importWarning } from './privateInputs';
 import { sameStoredValue } from './sameStoredValue';
 import { hasImportCopy, withBackupStore, type BackupRows } from './backupStore';
 import { RECOVERY_STORE, commitRecovery, discardPreview, hasUndo, stageRecovery, type RecoveryPreview } from './realignment';
@@ -12,7 +13,7 @@ import { validSupersets } from '../engine/supersets';
 import { BACKUP_APP, SCHEMA_VERSION, migrateBackup, sanitizeProfile } from './schema';
 
 const DEFAULT_DB_NAME = 'JackedAndTan2_LocalDB';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORES = ['profiles', 'sessions', 'activeSessions', 'demoSessions', 'runs'] as const;
 
 type ImportStrategy = 'reject-duplicates' | 'replace-all';
@@ -477,6 +478,51 @@ export class StorageService {
     private readonly fallbackPrefix = 'jnt2',
   ) {}
 
+  private listeners = new Set<() => void>();
+  private revision = '';
+  private historyRevision = '';
+  private localRevisionOnly = false;
+
+  private readRevision(key: string, fallback: string): string {
+    if (this.dbName === DEFAULT_DB_NAME && !this.localRevisionOnly) {
+      try { return localStorage.getItem(this.key(key)) ?? fallback; } catch { /* unavailable */ }
+    }
+    return fallback;
+  }
+
+  getRevision = () => this.readRevision('records_revision', this.revision);
+  getHistoryRevision = () => this.readRevision('history_revision', this.historyRevision);
+
+  subscribeChanges = (listener: () => void) => {
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === this.key('records_revision')) listener();
+    };
+    this.listeners.add(listener);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      this.listeners.delete(listener);
+      window.removeEventListener('storage', onStorage);
+    };
+  };
+
+  // Notify only after a committed write. Two edits in a millisecond are distinct.
+  private changed(history = false) {
+    this.revision = Date.now() + ':' + Math.random().toString(36).slice(2);
+    if (history) this.historyRevision = this.revision;
+    if (this.dbName === DEFAULT_DB_NAME) {
+      try {
+        if (history) localStorage.setItem(this.key('history_revision'), this.revision);
+        localStorage.setItem(this.key('records_revision'), this.revision);
+      } catch {
+        // Local subscribers still see writes if the revision marker cannot fit.
+        this.localRevisionOnly = true;
+      }
+    }
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A UI listener cannot undo an already committed save. */ }
+    }
+  }
+
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const run = async () => {
       await this.init();
@@ -509,6 +555,13 @@ export class StorageService {
         for (const name of STORES) {
           if (!database.objectStoreNames.contains(name)) {
             database.createObjectStore(name, { keyPath: name === 'profiles' ? 'id' : name === 'activeSessions' ? 'profileId' : name === 'runs' ? 'runId' : 'sessionId' });
+          }
+          const store = request.transaction!.objectStore(name);
+          if ((name === 'sessions' || name === 'demoSessions' || name === 'runs') && !store.indexNames.contains('owner')) {
+            store.createIndex('owner', 'profileId');
+          }
+          if (name === 'sessions' && !store.indexNames.contains('slot')) {
+            store.createIndex('slot', ['profileId', 'week', 'day']);
           }
         }
       };
@@ -549,11 +602,41 @@ export class StorageService {
     });
   }
 
+  async getProfile(id: string): Promise<UserProfile | null> {
+    await this.init();
+    const item = this.fallback
+      ? this.fallbackRead<UserProfile[]>('profiles', []).find(value => value.id === id)
+      : await new Promise<UserProfile | undefined>((resolve, reject) => {
+        const request = this.db!.transaction('profiles').objectStore('profiles').get(id);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const profile = sanitizeProfile(item);
+    return profile && validateProfile(profile) ? profile : null;
+  }
+
+  /** Cheap availability probe. Count rows without cloning the workout history. */
+  async hasLocalRecords(): Promise<boolean> {
+    await this.init();
+    const names = ['profiles', 'sessions', 'activeSessions', 'runs'] as const;
+    if (this.fallback) return names.some(name => this.fallbackRead<unknown[]>(name, []).length > 0);
+    const tx = this.db!.transaction([...names]);
+    const counts = await Promise.all(names.map(name => new Promise<number>((resolve, reject) => {
+      const request = tx.objectStore(name).count();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    })));
+    return counts.some(count => count > 0);
+  }
+
+  unreadableProfiles = 0;
+
   async getProfiles(): Promise<UserProfile[]> {
     // Read through the sanitizer so a bad optional field in stored data can never reach the UI. A profile that is
     // still unusable is set aside (never deleted) so one bad record cannot stop the app from opening.
     const all = (await this.getAll<UserProfile>('profiles')).map((profile) => sanitizeProfile(profile));
     const good = all.filter((profile) => validateProfile(profile));
+    this.unreadableProfiles = all.length - good.length;
     if (good.length !== all.length) this.quarantine(all.filter((profile) => !validateProfile(profile)));
     return good;
   }
@@ -561,7 +644,12 @@ export class StorageService {
   private quarantine(records: unknown[]): void {
     try {
       const existing = JSON.parse(localStorage.getItem(this.key('quarantine')) ?? '[]') as unknown[];
-      localStorage.setItem(this.key('quarantine'), JSON.stringify([...existing, ...records].slice(-20)));
+      const unique: unknown[] = [];
+      for (const row of [...existing, ...records]) {
+        if (!unique.some(saved => sameStoredValue(saved, row))) unique.push(row);
+      }
+      const next = unique.slice(-20);
+      if (!sameStoredValue(next, existing)) localStorage.setItem(this.key('quarantine'), JSON.stringify(next));
     } catch { /* setting aside is best effort */ }
   }
 
@@ -605,17 +693,27 @@ export class StorageService {
   private writeWorkout<T>(
     id: string,
     expected: WorkoutSession | null,
-    read: { profile?: boolean; sessionId?: string },
+    read: { profile?: boolean; sessionId?: string; slot?: WorkoutSession },
     prepare: (profile?: UserProfile, history?: WorkoutSession) => WorkoutWrite<T>,
   ): Promise<T> {
     const snapshot = JSON.stringify(expected);
-    const compare = (draft?: WorkoutSession, profile?: UserProfile, history?: WorkoutSession) => {
+    let changed = false;
+    let historyChanged = false;
+    const compare = (draft?: WorkoutSession, profile?: UserProfile, history?: WorkoutSession, slots: WorkoutSession[] = []) => {
+      const slot = read.slot;
+      if (slot && !slot.isEditingCompleted && slot.workoutKind !== 'custom' && slots.some(row =>
+        row.profileId === id && row.week === slot.week && row.day === slot.day && cycleOf(row) === cycleOf(slot)
+        && row.workoutKind !== 'custom' && !row.isDemo && row.status !== 'active' && row.sessionId !== read.sessionId)) {
+        throw new DraftConflictError('That program workout was already finished or skipped. Reopen the app for the current schedule.');
+      }
       if (JSON.stringify(draft ?? null) !== snapshot) throw new DraftConflictError();
       const update = prepare(profile, history);
       if (update.draft === null && !draft) throw new DraftConflictError();
       if (update.draft && draft && (!sameWorkout(update.draft, draft)
         || Boolean(update.draft.isEditingCompleted) !== Boolean(draft.isEditingCompleted))) throw new DraftConflictError();
       if (update.draft && !draft) checkStart(update.draft, profile, history);
+      historyChanged = Boolean(update.history);
+      changed = historyChanged || !!update.profile || update.draft !== undefined;
       return update;
     };
     return this.enqueue(async () => {
@@ -624,7 +722,7 @@ export class StorageService {
         const profiles = read.profile ? this.fallbackRead<UserProfile[]>('profiles', []) : [];
         const history = read.sessionId !== undefined ? this.fallbackRead<WorkoutSession[]>('sessions', []) : [];
         const update = compare(drafts.find(s => s.profileId === id), profiles.find(p => p.id === id),
-          history.find(s => s.sessionId === read.sessionId));
+          history.find(s => s.sessionId === read.sessionId), history);
         const prior = new Map<string, string | null>();
         const write = (name: string, value: unknown) => {
           const key = this.key(name);
@@ -666,11 +764,12 @@ export class StorageService {
         tx.oncomplete = () => update ? resolve(update.result) : reject(new Error('Workout was not saved.'));
         const profile = read.profile ? tx.objectStore('profiles').get(id) : undefined;
         const history = read.sessionId !== undefined ? tx.objectStore('sessions').get(read.sessionId) : undefined;
+        const slots = read.slot ? tx.objectStore('sessions').index('slot').getAll([id, read.slot.week, read.slot.day]) : undefined;
         const draft = drafts.get(id);
         // Requests run in order. Keep the comparison and all writes in this same transaction.
         draft.onsuccess = () => {
           try {
-            update = compare(draft.result, profile?.result, history?.result);
+            update = compare(draft.result, profile?.result, history?.result, slots?.result);
             if (update.history) tx.objectStore('sessions').put(update.history);
             if (update.profile) tx.objectStore('profiles').put(update.profile);
             if (update.draft === null) drafts.delete(id);
@@ -681,6 +780,9 @@ export class StorageService {
           }
         };
       });
+    }).then(result => {
+      if (changed) this.changed(historyChanged);
+      return result;
     });
   }
 
@@ -692,7 +794,7 @@ export class StorageService {
     if ((before && !after) || (after && (after.status !== 'active' || !validateSession(after, new Set([profile.id]))))) {
       throw new Error('Invalid workout draft.');
     }
-    return this.writeWorkout(profile.id, before, { profile: true, sessionId: !before ? after?.sessionId : undefined }, stored => {
+    return this.writeWorkout(profile.id, before, { profile: true, sessionId: !before ? after?.sessionId : undefined, slot: !before ? after ?? undefined : undefined }, stored => {
       if (!stored || JSON.stringify(sanitizeProfile(stored)) !== JSON.stringify(sanitizeProfile(expected))) {
         throw new DraftConflictError();
       }
@@ -727,30 +829,72 @@ export class StorageService {
   }
 
   confirmRealignment(preview: RecoveryPreview) {
-    return this.enqueue(async () => commitRecovery(await this.recoveryDatabase(), preview));
+    return this.enqueue(async () => commitRecovery(await this.recoveryDatabase(), preview)).then(result => {
+      this.changed();
+      return result;
+    });
   }
 
   cancelRealignment(preview: RecoveryPreview) {
     return this.enqueue(async () => discardPreview(await this.recoveryDatabase(), preview));
   }
 
-  async saveProfile(input: UserProfile): Promise<void> {
+  /** An expected profile is the screen the edit came from. Compare and patch
+   * only the changed fields while holding the same lock as workout saves.
+   * A null expectation creates a new lifter and refuses duplicate IDs. */
+  async saveProfile(input: UserProfile, expected?: UserProfile | null): Promise<UserProfile> {
     const profile = sanitizeProfile(input);
     if (!validateProfile(profile)) throw new Error('Refusing to save a malformed profile.');
+    const prepare = (stored?: UserProfile) => {
+      if (expected === null && stored) throw new DraftConflictError();
+      if (!expected) return profile;
+      if (!stored || expected.id !== profile.id || !samePosition(profile, expected)) throw new DraftConflictError();
+      const previous = sanitizeProfile(expected);
+      const latest = sanitizeProfile(stored);
+      if (!validateProfile(latest)) throw new DraftConflictError();
+      const keys = new Set([...Object.keys(previous), ...Object.keys(profile)] as (keyof UserProfile)[]);
+      for (const key of keys) {
+        if (sameStoredValue(previous[key], profile[key])) continue;
+        if (key === 'schedule' && !samePosition(previous, latest)) throw new DraftConflictError();
+        if (!sameStoredValue(previous[key], latest[key]) && !sameStoredValue(profile[key], latest[key])) {
+          throw new DraftConflictError('This setting changed on another screen. Reopen the app and try again.');
+        }
+        if (Object.hasOwn(profile, key)) Object.assign(latest, { [key]: profile[key] });
+        else delete latest[key];
+      }
+      if (!validateProfile(latest)) throw new DraftConflictError();
+      return latest;
+    };
     return this.enqueue(async () => {
       if (this.fallback) {
         const profiles = this.fallbackRead<UserProfile[]>('profiles', []);
-        const index = profiles.findIndex((item) => item.id === profile.id);
-        if (index >= 0) profiles[index] = profile; else profiles.push(profile);
+        const index = profiles.findIndex(item => item.id === profile.id);
+        const saved = prepare(profiles[index]);
+        if (index >= 0) profiles[index] = saved; else profiles.push(saved);
         localStorage.setItem(this.key('profiles'), JSON.stringify(profiles));
-        return;
+        return saved;
       }
-      await new Promise<void>((resolve, reject) => {
+      return new Promise<UserProfile>((resolve, reject) => {
         const transaction = this.db!.transaction('profiles', 'readwrite');
-        transaction.objectStore('profiles').put(profile);
-        transaction.oncomplete = () => resolve();
-        transaction.onabort = () => reject(new Error(`Profile save failed: ${transaction.error?.message ?? 'unknown error'}`));
+        const store = transaction.objectStore('profiles');
+        const request = store.get(profile.id);
+        let saved: UserProfile;
+        let failure: unknown;
+        request.onsuccess = () => {
+          try {
+            saved = prepare(request.result);
+            store.put(saved);
+          } catch (error) {
+            failure = error;
+            transaction.abort();
+          }
+        };
+        transaction.oncomplete = () => resolve(saved);
+        transaction.onabort = () => reject(failure ?? new Error('Profile save failed.'));
       });
+    }).then(saved => {
+      this.changed();
+      return saved;
     });
   }
 
@@ -758,11 +902,12 @@ export class StorageService {
    * Saves the profile of a lifter who is starting their next cycle. Refuses if the stored cycle is no longer the one
    * the screen was built from (a double tap, or the cycle was already started somewhere else).
    */
-  async startNewCycle(next: UserProfile, expectedCycleId: string): Promise<void> {
+  async startNewCycle(next: UserProfile, expectedCycleId: string, expected?: UserProfile): Promise<void> {
     const profile = sanitizeProfile(next);
     if (!validateProfile(profile)) throw new Error('Refusing to save a malformed profile.');
     return this.writeWorkout(next.id, null, { profile: true }, stored => {
       if (!stored) throw new Error('That profile no longer exists.');
+      if (expected && !sameStoredValue(sanitizeProfile(expected), sanitizeProfile(stored))) throw new DraftConflictError();
       if (profileCycleId(stored) !== expectedCycleId) throw new Error('This cycle was already started. Reload the app to continue.');
       return { result: undefined, profile };
     });
@@ -784,9 +929,10 @@ export class StorageService {
     if (session.status !== 'active' || !validateSession(session, new Set([session.profileId]))) {
       throw new Error('Refusing to autosave a malformed or non-active session draft.');
     }
-    const read = expected ? {} : { profile: true, sessionId: session.sessionId };
+    const read = expected ? {} : { profile: true, sessionId: session.sessionId, slot: session };
     return this.writeWorkout(session.profileId, expected, read, stored => {
-      if (!expected && expectedProfile && (!stored || !samePosition(stored, expectedProfile))) throw new DraftConflictError();
+      if (!expected && expectedProfile && (!stored || !samePosition(stored, expectedProfile)
+        || !sameStoredValue(stored.schedule, expectedProfile.schedule))) throw new DraftConflictError();
       return { result: undefined, draft: session };
     });
   }
@@ -815,7 +961,7 @@ export class StorageService {
     if (expected && (inputSession.status === 'skipped' || !sameWorkout(expected, inputSession))) {
       throw new DraftConflictError();
     }
-    const read = { profile: true, sessionId: inputSession.sessionId };
+    const read = { profile: true, sessionId: inputSession.sessionId, slot: inputSession.status === 'skipped' ? inputSession : undefined };
     return this.writeWorkout<WorkoutCompletion>(inputProfile.id, expected, read, (stored, existing) => {
       if (!stored) throw new Error('The session profile no longer exists.');
       if (existing && !sameWorkout(existing, inputSession)) throw new DraftConflictError();
@@ -824,7 +970,8 @@ export class StorageService {
         throw new DraftConflictError();
       }
       if (existing && !expected) return { result: { session: existing, profile: stored, advanced: false } };
-      if (inputSession.status === 'skipped' && !samePosition(stored, inputProfile)) throw new DraftConflictError();
+      if (inputSession.status === 'skipped' && (!samePosition(stored, inputProfile)
+        || !sameStoredValue(stored.schedule, inputProfile.schedule))) throw new DraftConflictError();
       if (Boolean(existing) !== Boolean(expected?.isEditingCompleted)) throw new DraftConflictError();
       const advanced = inputSession.workoutKind !== 'custom' && !existing && !inputSession.advancedAt && !inputSession.isEditingCompleted;
       if (advanced && cycleOf(inputSession) !== profileCycleId(stored)) throw new DraftConflictError();
@@ -840,16 +987,26 @@ export class StorageService {
     });
   }
 
+  private async byOwner<T extends WorkoutSession | RunSession>(store: 'sessions' | 'demoSessions' | 'runs', id: string): Promise<T[]> {
+    await this.init();
+    if (this.fallback) return this.fallbackRead<T[]>(store, []).filter(item => item.profileId === id);
+    return new Promise<T[]>((resolve, reject) => {
+      const request = this.db!.transaction(store).objectStore(store).index('owner').getAll(id);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
   async getSessionHistory(profileId: string, includeDemo = false): Promise<WorkoutSession[]> {
-    const sessions = await this.getAll<WorkoutSession>('sessions');
-    const demo = includeDemo ? await this.getAll<WorkoutSession>('demoSessions') : [];
+    const sessions = await this.byOwner<WorkoutSession>('sessions', profileId);
+    const demo = includeDemo ? await this.byOwner<WorkoutSession>('demoSessions', profileId) : [];
     return [...sessions, ...demo]
       .filter((item) => item.profileId === profileId)
       .sort((a, b) => (b.completedTime ?? b.startTime) - (a.completedTime ?? a.startTime));
   }
 
   async getRunHistory(profileId: string): Promise<RunSession[]> {
-    const runs = await this.getAll<RunSession>('runs');
+    const runs = await this.byOwner<RunSession>('runs', profileId);
     return runs
       .filter((item) => item.profileId === profileId)
       .sort((a, b) => b.startTime - a.startTime);
@@ -879,7 +1036,7 @@ export class StorageService {
         transaction.oncomplete = () => resolve();
         transaction.onabort = () => reject(new Error(`Run save failed: ${transaction.error?.message ?? 'unknown error'}`));
       });
-    });
+    }).then(() => this.changed(true));
   }
 
   async deleteRun(runId: string): Promise<void> {
@@ -895,7 +1052,7 @@ export class StorageService {
         transaction.oncomplete = () => resolve();
         transaction.onabort = () => reject(new Error(`Run delete failed: ${transaction.error?.message ?? 'unknown error'}`));
       });
-    });
+    }).then(() => this.changed(true));
   }
 
   async saveDemoSession(session: WorkoutSession): Promise<void> {
@@ -949,7 +1106,7 @@ export class StorageService {
         transaction.oncomplete = () => resolve();
         transaction.onabort = () => reject(failure ?? new Error('Session deletion was interrupted.'));
       });
-    });
+    }).then(() => this.changed(true));
   }
 
   async clearDemoSessions(profileId: string): Promise<void> {
@@ -971,18 +1128,52 @@ export class StorageService {
   }
 
   /** Export one committed snapshot. Check the serialized form with the same validator used on restore. */
-  async exportBackup(): Promise<string> {
+  async exportBackup(formatted = true): Promise<string> {
+    return this.withCheckedSnapshot(data => JSON.stringify(data, null, formatted ? 2 : undefined));
+  }
+
+  async validateLocal(): Promise<void> {
+    return this.withCheckedSnapshot(() => undefined);
+  }
+
+  private async withCheckedSnapshot<T>(read: (data: BackupExportData) => T): Promise<T> {
     // A read-only export is still possible in a browser that lacks Web Locks.
     await this.init();
     const capture = () => withBackupStore(this.db, this.fallbackPrefix, 'export', before => {
       const data = checkedCopy(before);
-      return { result: JSON.stringify(data, null, 2) };
+      return { result: read(data) };
     });
     if (this.fallback && typeof window !== 'undefined' && !navigator.locks) {
       await this.writeQueue;
       return capture();
     }
     return this.enqueue(capture);
+  }
+
+  /** Repair just the missing owners. Keep every draft, historical record and
+   * prior Undo copy. The resulting dataset must itself be fully restorable. */
+  async repairProfiles(json: string): Promise<void> {
+    let raw: unknown;
+    try { raw = JSON.parse(json); } catch { throw new Error('Choose a complete J&T backup file.'); }
+    const checked = validateBackup(raw);
+    if (!checked.ok) throw new Error(checked.message);
+    await this.enqueue(() => withBackupStore(this.db, this.fallbackPrefix, 'repair', before => {
+      if (before.profiles.some(row => validateProfile(sanitizeProfile(row)))) {
+        throw new Error('A usable profile already exists. Reopen the app to check the records.');
+      }
+      const ids = new Set([
+        ...before.profiles.map(row => row.id),
+        ...before.sessions.map(row => row.profileId),
+        ...before.activeSessions.map(row => row.profileId),
+        ...before.runs.map(row => row.profileId),
+      ]);
+      const profiles = checked.data.profiles.filter(row => ids.has(row.id));
+      if (!ids.size || ids.size !== profiles.length) throw new Error('Choose a backup with all the original profile IDs.');
+      const write = { ...before, profiles };
+      checkedCopy(write);
+      return { result: undefined, write };
+    }));
+    this.changed();
   }
 
   async hasImportUndo(): Promise<boolean> {
@@ -1010,6 +1201,7 @@ export class StorageService {
     mode: ImportStrategy | 'undo',
     incoming?: BackupExportData,
     confirmedState?: BackupRows,
+    confirmedInputs?: ReturnType<typeof privateEntries>,
   ): Promise<ImportResult> {
     return this.enqueue(async () => withBackupStore<ImportResult>(this.db, this.fallbackPrefix, mode, (before, undo) => {
       let data = incoming;
@@ -1026,11 +1218,20 @@ export class StorageService {
       if (mode === 'reject-duplicates' && collides(before, data)) {
         // Never hold an IndexedDB transaction across a user confirmation. Recheck the
         // exact rows in the replacement transaction, including edits from other tabs.
+        const inputs = privateEntries();
+        const warning = importWarning(inputs);
         return { result: {
           success: false,
-          message: 'Import stopped before writing because duplicate IDs exist on this device.',
-          replace: () => this.applyImport('replace-all', data, before),
+          message: ('Import stopped before writing because duplicate IDs exist on this device. ' + warning).trim(),
+          replace: () => this.applyImport('replace-all', data, before, inputs),
         } };
+      }
+      const inputs = mode === 'undo' || mode === 'replace-all' ? privateEntries() : undefined;
+      if (confirmedInputs && !sameStoredValue(confirmedInputs, inputs)) {
+        return { result: { success: false, message: 'Pending input changed during confirmation. Review it and try again.' } };
+      }
+      if (inputs && importWarning(inputs) && mode === 'undo') {
+        return { result: { success: false, message: 'Finish or discard new unlogged inputs and sync or cancel outgoing Activity posts before Undo.' } };
       }
       // Keep the original structured clones on this device, including optional
       // undefined fields used by schedule Undo's exact history comparison.
@@ -1044,8 +1245,12 @@ export class StorageService {
         },
         write: data,
         preserve,
+        inputs,
       };
-    }));
+    })).then(result => {
+      if (result.success) this.changed(true);
+      return result;
+    });
   }
 
   async destroyForTests(): Promise<void> {

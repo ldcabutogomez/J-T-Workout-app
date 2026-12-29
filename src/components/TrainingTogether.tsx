@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, CalendarCheck, CalendarDays, CalendarPlus, ChevronRight, Copy, Heart, Link2, RefreshCw, Target, X } from 'lucide-react';
-import type { MeetingState, PartnerPlan } from '../engine/partnerPlan';
+import { proposeTime, type MeetingState, type PartnerPlan } from '../engine/partnerPlan';
 import { addDays, todayKey } from '../engine/schedule';
 import { useDialog } from '../lib/useDialog';
 import type { PairingUi } from './TogetherTab';
@@ -10,6 +10,8 @@ type Props = {
   name: string;
   pairing: PairingUi;
   plan?: PartnerPlan;
+  remotePlan?: PartnerPlan;
+  delivery?: string;
   meeting: MeetingState;
   feedback: string;
   save: (next: PartnerPlan, message: string) => boolean;
@@ -23,8 +25,10 @@ const formatTime = (time: number) => new Date(time).toLocaleString(undefined, {
   weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
-function meetingText({ kind, mine, other }: MeetingState, name: string) {
+function meetingText(state: MeetingState, name: string) {
+  const { kind, mine, other } = state;
   switch (kind) {
+    case 'canceled': return ['Meetup canceled', formatTime(state.at), 'Propose a workout'];
     case 'confirmed': return ['Meeting together', formatTime(mine), 'Manage workout'];
     case 'incoming': return [name + ' invited you', formatTime(other), 'Respond to invitation'];
     case 'offered': return ['You proposed', formatTime(mine), 'Manage proposal'];
@@ -69,6 +73,7 @@ export function TrainingTogether(props: Props) {
           <span className="invite-cta">{action}<ChevronRight aria-hidden size={18} /></span>
         </button>
       </h2>
+      {props.delivery && <p role="status">{props.delivery}</p>}
       {feedback && day === undefined && <p role="status">{feedback}</p>}
       {pairing.code && pairing.status.state === 'error' && <p className="text-warn">Sync interrupted. Changes saved here will retry.</p>}
     </div>
@@ -85,7 +90,7 @@ function defaultTime(day?: string) {
   return todayKey(next.getTime()) === date ? date + 'T' + next.toTimeString().slice(0, 5) : '';
 }
 
-function PlanSheet({ name, pairing, plan, meeting, day, save, close, feedback, onSync }: Props) {
+function PlanSheet({ name, pairing, plan, remotePlan, delivery, meeting, day, save, close, feedback, onSync }: Props) {
   const dialog = useDialog({ onClose: close });
   const { kind, mine, other } = meeting;
   const [title, time] = meetingText(meeting, name);
@@ -102,7 +107,7 @@ function PlanSheet({ name, pairing, plan, meeting, day, save, close, feedback, o
   const [copyText, setCopyText] = useState('');
   const linked = !!pairing.code;
   const responding = kind === 'incoming' || kind === 'alternatives';
-  const offering = view === 'time' || (view === 'main' && (kind === 'idle' || kind === 'declinedByPartner' || kind === 'declinedByMe'));
+  const offering = view === 'time' || (view === 'main' && (kind === 'idle' || kind === 'canceled' || kind === 'declinedByPartner' || kind === 'declinedByMe'));
   const advance = (page: typeof view) => {
     setNotice('');
     setCopyText('');
@@ -125,7 +130,7 @@ function PlanSheet({ name, pairing, plan, meeting, day, save, close, feedback, o
   const propose = (stamp: number) => {
     if (stamp <= Date.now()) return setNotice('Choose a future time.');
     if (stamp === mine) return setNotice('That’s your current time. Pick another one.');
-    commit({ ...plan, proposedAt: stamp, declinedAt: undefined }, stamp === other ? 'Accepted on this phone.' : 'Proposal saved on this phone.');
+    commit(proposeTime(plan, remotePlan, stamp, Date.now()), stamp === other ? 'Accepted on this phone.' : 'Proposal saved on this phone.');
   };
   const copy = async (text: string) => {
     try {
@@ -151,7 +156,7 @@ function PlanSheet({ name, pairing, plan, meeting, day, save, close, feedback, o
         </header>
         {view === 'cancel' && kind === 'confirmed' ? <>
           <p>Cancel {time} for both of you? Your individual workouts stay on your calendars.</p>
-          <button type="button" className="btn-danger" onClick={() => commit({ ...plan, proposedAt: undefined, declinedAt: mine }, 'Meetup canceled on this phone.')}>Cancel meetup</button>
+          <button type="button" className="btn-danger" onClick={() => commit({ encouragement: plan?.encouragement, proposalId: plan?.proposalId, canceledAt: mine }, 'Meetup canceled on this phone.')}>Cancel meetup</button>
           <button type="button" className="btn-secondary" onClick={() => advance('main')}>Keep workout</button>
         </> : <>
           {view !== 'cheer' && title && <div className="plan-summary">
@@ -173,12 +178,12 @@ function PlanSheet({ name, pairing, plan, meeting, day, save, close, feedback, o
               {kind === 'offered' ? 'Change my proposal' : 'Suggest another time'}
             </button>
             {plan && responding && <button type="button" className="plan-link" onClick={() =>
-              commit({ ...plan, proposedAt: undefined, declinedAt: other }, 'Invitation declined on this phone.')}>
+              commit({ encouragement: plan.encouragement, proposalId: remotePlan?.proposalId, declinedAt: other }, 'Invitation declined on this phone.')}>
               {kind === 'alternatives' ? 'Decline both times' : 'Decline invitation'}
             </button>}
             {plan && kind === 'confirmed' && <button type="button" className="plan-link" onClick={() => advance('cancel')}>Cancel meetup</button>}
             {plan && kind === 'offered' && <button type="button" className="plan-link" onClick={() =>
-              commit({ ...plan, proposedAt: undefined }, 'Proposal withdrawn on this phone.')}>Withdraw proposal</button>}
+              commit({ encouragement: plan.encouragement }, 'Proposal withdrawn on this phone.')}>Withdraw proposal</button>}
           </>}
           {offering && <form onSubmit={event => {
             event.preventDefault();
@@ -231,7 +236,7 @@ function PlanSheet({ name, pairing, plan, meeting, day, save, close, feedback, o
         </>}
         {feedback && <p role="status">{feedback}</p>}
         {linked && <div className="plan-sync">
-          <p>{pairing.status.state === 'error' ? 'Sync interrupted. Saved changes will retry.' : 'Your partner sees changes after sync.'}</p>
+          <p>{pairing.status.state === 'error' ? 'Sync interrupted. Saved changes will retry.' : delivery || 'Your partner sees changes after sync.'}</p>
           <button type="button" className="plan-link" disabled={!onSync || pairing.status.state === 'syncing'} onClick={() => void onSync?.()}>
             <RefreshCw size={15} aria-hidden />{pairing.status.state === 'syncing' ? 'Syncing' : 'Sync now'}
           </button>

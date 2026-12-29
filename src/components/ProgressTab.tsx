@@ -3,8 +3,8 @@ import type { SaveEquipment } from './EquipmentSettings';
 import type { Movement } from '../engine/movementHistory';
 import { isLowerAccessory } from '../program/extraCatalog';
 import { findTopSet, historyKey, historyLabel } from '../engine/extras';
-import React, { useState } from 'react';
-import type { RunSession, UserProfile, WorkoutSession } from '../types';
+import { useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import type { RunSession, SessionHighlights, UserProfile, WorkoutSession } from '../types';
 import { normalizeWeight } from '../engine/jnt2Engine';
 import { BADGES, computeStreak, countResults, deriveHighlights, loggedDurationMs, volumeInUnit } from '../engine/achievements';
 import { validCompleted } from '../engine/encouragement';
@@ -19,7 +19,19 @@ import { cycleNumber, cycleOf } from '../engine/cycles';
 import { ChevronDown, ChevronUp, Trash2, Trophy } from 'lucide-react';
 import { RunProgress } from './RunProgress';
 
+export interface HistoryView {
+  owner: string;
+  cycle: string;
+  filter: string;
+  search: string;
+  limit: number;
+  expanded: string | null;
+  scrollY: number;
+}
+
 interface ProgressTabProps {
+  view?: MutableRefObject<HistoryView | null>;
+  derived?: Map<string, SessionHighlights>;
   profile: UserProfile | null;
   history: WorkoutSession[];
   runs: RunSession[];
@@ -30,13 +42,13 @@ interface ProgressTabProps {
   onDeleteRun: (runId: string) => void;
 }
 
-export function ProgressTab({ profile, history, runs, onSaveEquipment, onUpdateProfile, onEditSession, onDeleteSession, onDeleteRun }: ProgressTabProps) {
+export function ProgressTab({ profile, history, view: pageView, derived: shared, runs, onSaveEquipment, onUpdateProfile, onEditSession, onDeleteSession, onDeleteRun }: ProgressTabProps) {
+  const localView = useRef<HistoryView | null>(null);
+  const view = pageView ?? localView;
+  const derived = useMemo(() => shared ?? deriveHighlights(history), [shared, history]);
   const [historyTarget, setHistoryTarget] = useState<Movement>();
-  const [expanded, setExpanded] = useState<string | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string>('');
   const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(null);
-  const [cycleFilter, setCycleFilter] = useState<string>('all');
-  const [showAllHistory, setShowAllHistory] = useState(false);
   if (!profile) return null;
 
   const counted = history.filter(countsTowardStats);
@@ -66,22 +78,18 @@ export function ProgressTab({ profile, history, runs, onSaveEquipment, onUpdateP
 
   const streak = computeStreak(history, profile.weeklyGoalSessions ?? 4);
   const unlocked = new Map((profile.unlockedBadges ?? []).map((badge) => [badge.id, badge.unlockedAt]));
-  const derived = deriveHighlights(history);
   const sessionVolumes = new Map(counted.map(session => [session.sessionId, volumeInUnit(session, profile.unit)]));
   const lifetimeVolume = Math.round(counted.filter(validCompleted).reduce((sum, session) => sum + (sessionVolumes.get(session.sessionId) ?? 0), 0));
   const maxSessionVolume = Math.max(1, ...sessionVolumes.values());
-  const level = levelFor(history, profile);
-  const cycles = [...new Set(history.map(cycleOf))].sort((a, b) => cycleNumber(a) - cycleNumber(b));
+  const level = levelFor(history, profile, derived);
   const earnedCount = BADGES.filter((badge) => unlocked.has(badge.id)).length;
   const selectedBadge = BADGES.find((badge) => badge.id === selectedBadgeId) ?? null;
-  const filteredHistory = history.filter((session) => cycleFilter === 'all' || cycleOf(session) === cycleFilter);
-  const visibleHistory = showAllHistory ? filteredHistory : filteredHistory.slice(0, 12);
 
   return (
     <div className="progress-page">
       {historyTarget && onSaveEquipment && <ExerciseHistory movement={historyTarget} profile={profile} history={history}
         activeSession={null} onSave={onSaveEquipment} onClose={() => setHistoryTarget(undefined)} />}
-      <AnalyticsDashboard onUpdateProfile={onUpdateProfile} profile={profile} history={history} />
+      <AnalyticsDashboard highlights={derived} onUpdateProfile={onUpdateProfile} profile={profile} history={history} />
       <RunProgress runs={runs} onDelete={onDeleteRun} />
 
       <section className="progress-goal flex items-center gap-4 card p-5">
@@ -131,15 +139,72 @@ export function ProgressTab({ profile, history, runs, onSaveEquipment, onUpdateP
         />
       </section>
 
+      <SessionHistory key={profile.id} owner={profile.id} view={view} history={history} derived={derived}
+        sessionVolumes={sessionVolumes} maxSessionVolume={maxSessionVolume} onSaveEquipment={onSaveEquipment}
+        setHistoryTarget={setHistoryTarget} onEditSession={onEditSession} onDeleteSession={onDeleteSession} />
+    </div>
+  );
+}
+
+const PAGE_SIZE = 20;
+
+function SessionHistory({ owner, view, history, derived, sessionVolumes, maxSessionVolume, onSaveEquipment, setHistoryTarget, onEditSession, onDeleteSession }:
+  Required<Pick<ProgressTabProps, 'view' | 'derived'>> & Pick<ProgressTabProps, 'history' | 'onSaveEquipment' | 'onEditSession' | 'onDeleteSession'> & {
+    owner: string; sessionVolumes: Map<string, number>; maxSessionVolume: number; setHistoryTarget: (target: Movement) => void;
+  }) {
+  const saved = view.current?.owner === owner ? view.current : null;
+  const [expanded, setExpanded] = useState(saved?.expanded ?? null);
+  const [cycle, setCycle] = useState(saved?.cycle ?? 'all');
+  const [filter, setFilter] = useState(saved?.filter ?? 'all');
+  const [search, setSearch] = useState(saved?.search ?? '');
+  const [limit, setLimit] = useState(saved?.limit ?? PAGE_SIZE);
+  const cycles = useMemo(() => [...new Set(history.map(cycleOf))].sort((a, b) => cycleNumber(a) - cycleNumber(b)), [history]);
+  const cycleFilter = cycles.includes(cycle) ? cycle : 'all';
+  // Keep private search text only in memory. Capture the offset before unmounting the tall list.
+  useLayoutEffect(() => () => {
+    view.current = { owner, cycle: cycleFilter, filter, search, limit, expanded, scrollY: window.scrollY };
+  }, [view, owner, cycleFilter, filter, search, limit, expanded]);
+
+  const names = useMemo(() => history.map((session) => [
+    session.customName, session.note, ...session.exercises.flatMap((exercise) =>
+      [historyLabel(exercise), exercise.swappedFrom?.exerciseName, exercise.userNote]),
+  ].join(' ').toLowerCase()), [history]);
+  const terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const filteredHistory = history.filter((session, index) =>
+    (cycleFilter === 'all' || cycleOf(session) === cycleFilter)
+    && (filter !== 'pr' || derived.get(session.sessionId)?.results.some((result) => result.kind === 'all_time_pr'))
+    && (filter !== 'partial' || session.isPartial || session.status === 'partial')
+    && (filter !== 'rollover' || session.rollover)
+    && terms.every((term) => names[index].includes(term)));
+  const visibleHistory = filteredHistory.slice(0, limit);
+  const remaining = filteredHistory.length - visibleHistory.length;
+  const resetPage = () => { setExpanded(null); setLimit(PAGE_SIZE); };
+  const field = 'w-full min-w-0 min-h-11 bg-paper border border-line rounded-xl px-3 text-base text-ink';
+  return (
       <section id="progress-history" tabIndex={-1} className="card p-4 sm:p-5 space-y-3">
         <h2 className="text-lg font-black">Session history</h2>
-        {cycles.length > 1 && (
-          <select value={cycleFilter} onChange={(event) => { setCycleFilter(event.target.value); setShowAllHistory(false); }} aria-label="Show cycle" className="w-full min-h-11 bg-paper border border-line rounded-xl px-3 text-sm font-bold">
-            <option value="all">All cycles</option>
-            {cycles.map((id) => <option key={id} value={id}>Cycle {cycleNumber(id)}</option>)}
-          </select>
-        )}
-        {filteredHistory.length === 0 && <div className="p-5 text-center text-xs text-muted bg-paper rounded-2xl">No session records yet.</div>}
+        {history.length > 0 && <>
+          <input className={field} type="search" aria-label="Search exercises and notes" placeholder="Search exercises and notes"
+            autoComplete="off" value={search} onChange={(event) => { setSearch(event.target.value); resetPage(); }} />
+          <div className="flex gap-2">
+            {cycles.length > 1 && <select value={cycleFilter} onChange={(event) => { setCycle(event.target.value); resetPage(); }} aria-label="Show cycle" className={field}>
+              <option value="all">All cycles</option>
+              {cycles.map((id) => <option key={id} value={id}>Cycle {cycleNumber(id)}</option>)}
+            </select>}
+            <select className={field} value={filter} aria-label="Filter sessions" onChange={(event) => { setFilter(event.target.value); resetPage(); }}>
+              <option value="all">All sessions</option>
+              <option value="pr">PRs</option>
+              <option value="partial">Partial</option>
+              <option value="rollover">Rollover</option>
+            </select>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted">
+            <span role="status">{filteredHistory.length ? `Showing ${visibleHistory.length} of ${filteredHistory.length}${filteredHistory.length === 1 ? ' session' : ' sessions'}` : 'No matching sessions.'}</span>
+            {(search || cycleFilter !== 'all' || filter !== 'all') && <button type="button" className="min-h-11 px-2 font-bold text-accent-ink"
+              onClick={() => { setSearch(''); setFilter('all'); setCycle('all'); resetPage(); }}>Clear filters</button>}
+          </div>
+        </>}
+        {history.length === 0 && <div className="p-5 text-center text-xs text-muted bg-paper rounded-2xl">No session records yet.</div>}
         <div className="space-y-2">
         {visibleHistory.map((session, index) => {
           const open = expanded === session.sessionId;
@@ -163,8 +228,9 @@ export function ProgressTab({ profile, history, runs, onSaveEquipment, onUpdateP
           </article></div>;
         })}
         </div>
-        {filteredHistory.length > 12 && <button type="button" onClick={() => setShowAllHistory((value) => !value)} className="btn-secondary w-full">{showAllHistory ? 'Show recent 12' : `Show ${filteredHistory.length - 12} older sessions`}</button>}
+        {remaining > 0 && <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)} className="btn-secondary w-full">
+          Show {Math.min(PAGE_SIZE, remaining)} older {remaining === 1 ? 'session' : 'sessions'}
+        </button>}
       </section>
-    </div>
   );
 }

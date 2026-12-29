@@ -127,6 +127,8 @@ test('the Authorization header matches the key type, and the connection test onl
     return new Response(url.endsWith('pull_snapshots') ? '[]' : null, { status: url.endsWith('pull_snapshots') ? 200 : 204 });
   }) as unknown as typeof fetch;
   const snap = snapshotFromHistory(profile(), [], NOW, 'device');
+  const values = new Map([['jnt2_pair_code', 'ABCDEFGHJK'], ['jnt2_sync_profile', snap.profileId]]);
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => values.get(k) ?? null } });
 
   await pushSnapshot({ url: 'https://x.supabase.co', anonKey: 'eyJabc.def.ghi' }, 'ABCDEFGHJK', snap, fake);
   assert.equal(seen[0].headers.Authorization, 'Bearer eyJabc.def.ghi');

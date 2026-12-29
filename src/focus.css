@@ -166,3 +166,26 @@
 @media (max-width: 359px) {
   .set-shortcut { padding-inline: 6px; font-size: .75rem; }
 }
+
+/* The available row width also depends on Full/Focus paddings and the sidebar. */
+.log-set[data-large="true"] { container-type: inline-size; }
+.session-view .log-set[data-large="true"] .set-inputs { grid-template-columns: minmax(180px, 1.2fr) minmax(144px, 1fr) auto; }
+.session-view .log-set[data-large="true"] .set-inputs button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+  display: grid;
+  place-items: center;
+}
+.session-view .log-set[data-large="true"] .set-inputs :is(input[type="number"], select) {
+  font-size: 22px !important;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.session-view .log-set[data-large="true"] .set-inputs label :is(div, select) { min-height: 52px; }
+.session-view .log-set[data-large="true"] .set-inputs label select { width: 70px; }
+@container (width < 420px) {
+  .session-view .log-set[data-large="true"] .set-inputs { grid-template-columns: minmax(0, 1fr) auto; }
+  .session-view .log-set[data-large="true"] .set-inputs label:first-child { grid-column: 1/-1; }
+  .session-view .log-set[data-large="true"] .set-inputs label:last-child { grid-column: auto; display: block; }
+}

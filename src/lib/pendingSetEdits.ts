@@ -85,6 +85,14 @@ function* pendingKeys(session: WorkoutSession) {
   }
 }
 
+export function pendingSetKeys(session: WorkoutSession): string[] {
+  return [...pendingKeys(session)];
+}
+
+export function hasVolatileSetEdits() {
+  return volatile.size > 0;
+}
+
 export function hasPendingSetEdits(session: WorkoutSession): boolean {
   for (const key of pendingKeys(session)) if (readPendingSetEdit(key)) return true;
   return false;

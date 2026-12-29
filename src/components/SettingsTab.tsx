@@ -18,6 +18,46 @@ import { FLAIRS, PERK_UNLOCKS, TAUNT_LEVEL, THEME_UNLOCK_LEVEL, flairUnlocked, t
 import { positionLabel, WEEKDAY_LABELS, defaultSchedule, normalizeDays, withTrainingDays } from '../engine/schedule';
 import { Avatar, AVATAR_TILE } from './Avatar';
 
+/** Keep intermediate keystrokes local. Clearing a number is not a request to save zero. */
+function EquipmentNumber({ label, minimum, value, save }: {
+  label: string; minimum: number; value: number; save: (amount: number) => Promise<boolean>;
+}) {
+  const [input, setInput] = useState<string>();
+  const [warning, setWarning] = useState('');
+  const [saving, setSaving] = useState(false);
+  async function commit(field: HTMLInputElement) {
+    if (input === undefined) return;
+    const number = field.valueAsNumber;
+    if (!Number.isFinite(number) || number < minimum) {
+      setWarning(`Enter ${minimum} or more. Kept ${value}.`);
+      setInput(undefined);
+      return;
+    }
+    if (number !== value) {
+      setSaving(true);
+      try {
+        if (!await save(number)) setWarning(`Could not save. Kept ${value}.`);
+      } finally {
+        setSaving(false);
+        setInput(undefined);
+      }
+    } else setInput(undefined);
+  }
+  return <div className="min-w-0">
+    <label className="text-sm font-medium text-muted">{label}
+      <input type="number" inputMode="decimal" min={minimum} step="any" disabled={saving}
+        value={input ?? value} className="block w-full mt-1 field"
+        onChange={event => { setWarning(''); setInput(event.target.value); }}
+        onBlur={event => void commit(event.currentTarget)}
+        onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Escape') { setInput(undefined); setWarning(''); }
+        }} />
+    </label>
+    {warning && <p className="mt-1 text-xs text-bad" role="alert">{warning}</p>}
+  </div>;
+}
+
 interface SettingsTabProps {
   history: WorkoutSession[];
   onSaveEquipment: (equipment: EquipmentPreferences) => Promise<boolean>;
@@ -127,8 +167,10 @@ export function SettingsTab({ history, onSaveEquipment, profiles, activeProfileI
             <SettingsSection id="equipment-goals" title="Equipment &amp; goals">
               <div className="grid grid-cols-2 gap-3 equipment-fields">
                 <label className="text-sm font-medium text-muted">Weight unit<select disabled={Boolean(activeSession)} value={profile.unit} onChange={(event) => setUnit(event.target.value as WeightUnit)} className="block w-full mt-1 field disabled:opacity-50"><option value="lb">Pounds (lb)</option><option value="kg">Kilograms (kg)</option></select></label>
-                <label className="text-sm font-medium text-muted">Equipment increment<input type="number" min="0.1" step="0.5" value={profile.equipmentIncrement} onChange={(event) => onUpdateProfile({ ...profile, equipmentIncrement: Number(event.target.value) })} className="block w-full mt-1 field" /></label>
-                <label className="text-sm font-medium text-muted">Barbell ({profile.unit})<input type="number" min="0" value={profile.barbellWeight} onChange={(event) => onUpdateProfile({ ...profile, barbellWeight: Number(event.target.value) })} className="block w-full mt-1 field" /></label>
+                <EquipmentNumber key={'increment-' + profile.unit} label="Equipment increment" minimum={0.1}
+                  value={profile.equipmentIncrement} save={equipmentIncrement => onUpdateProfile({ ...profile, equipmentIncrement })} />
+                <EquipmentNumber key={'barbell-' + profile.unit} label={`Barbell (${profile.unit})`} minimum={0}
+                  value={profile.barbellWeight} save={barbellWeight => onUpdateProfile({ ...profile, barbellWeight })} />
                 <label className="text-sm font-medium text-muted">Weekly session goal<select value={profile.weeklyGoalSessions ?? 4} onChange={(event) => onUpdateProfile({ ...profile, weeklyGoalSessions: Number(event.target.value) })} className="block w-full mt-1 field"><option value={3}>3 sessions</option><option value={4}>4 sessions</option><option value={5}>5 sessions</option></select></label>
               </div>
               <label className="block text-sm font-medium text-muted">Encouragement tone<select value={profile.tone} onChange={(event) => onUpdateProfile({ ...profile, tone: event.target.value as EncouragementTone })} className="block w-full mt-1 field"><option value="minimal">Minimal</option><option value="warm">Warm</option><option value="playful">Playful</option><option value="off">Off</option></select></label>

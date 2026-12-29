@@ -1,5 +1,6 @@
+import { readLock } from '../lib/lock';
 import { callPush } from './push';
-import { cleanPartnerPlan, type PartnerPlan } from '../engine/partnerPlan';
+import { cleanPartnerPlan, currentPlan, type PartnerPlan } from '../engine/partnerPlan';
 import { makeAvatarThumb } from '../lib/avatar';
 import type { UserProfile } from '../types';
 import { parseSnapshot, snapshotBudget, type PartnerSnapshot } from '../engine/leaderboard';
@@ -55,9 +56,11 @@ export function describeSyncFailure(status: number, detail: string): string {
   return `Sync failed (${status})${message ? `: ${message}` : ''}`;
 }
 
-async function rpc<T>(config: CloudConfig, fn: string, body: unknown, fetchImpl: typeof fetch): Promise<T> {
+async function rpc<T>(config: CloudConfig, fn: string, body: unknown, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<T> {
+  const deadline = AbortSignal.timeout(8_000);
   const response = await fetchImpl(`${config.url}/rest/v1/rpc/${fn}`, {
     method: 'POST',
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     // Legacy anon keys are JWTs and go in both headers. New sb_publishable_ keys are not JWTs and use apikey only.
     headers: {
       'Content-Type': 'application/json',
@@ -90,10 +93,13 @@ export async function pushSnapshot(
   code: string,
   snapshot: PartnerSnapshot,
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<void> {
-  // Recheck local consent if this request was assembled before an unlink.
-  const payload = snapshot.pair && !readPartnerPlan(code, snapshot.profileId) ? { ...snapshot, pair: undefined } : snapshot;
-  await rpc<void>(config, 'push_snapshot', { p_code: code, p_device: snapshot.deviceId, p_snapshot: payload }, fetchImpl);
+  if (!pairingMatches(code, snapshot.profileId)) throw new Error('Partner link changed on this phone.');
+  // Do not send a stale invitation or revoked plan even if a tab missed its storage event.
+  const current = readPartnerPlan(code, snapshot.profileId);
+  const payload = snapshot.pair && (!current || !sameProposal(currentPlan(current, snapshot.updatedAt), snapshot.pair)) ? { ...snapshot, pair: undefined } : snapshot;
+  await rpc<void>(config, 'push_snapshot', { p_code: code, p_device: snapshot.deviceId, p_snapshot: payload }, fetchImpl, signal);
 }
 
 /** Every valid snapshot for this pairing, including our own. Malformed entries are dropped. */
@@ -101,8 +107,9 @@ export async function pullSnapshots(
   config: CloudConfig,
   code: string,
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<PartnerSnapshot[]> {
-  const rows = await rpc<unknown>(config, 'pull_snapshots', { p_code: code }, fetchImpl);
+  const rows = await rpc<unknown>(config, 'pull_snapshots', { p_code: code }, fetchImpl, signal);
   if (!Array.isArray(rows)) return [];
   return rows.map(parseSnapshot).filter((s): s is PartnerSnapshot => s !== null);
 }
@@ -143,6 +150,10 @@ export function getDeviceId(): string {
 }
 
 export const loadPairing = () => ({ code: read(KEYS.code), profileId: read(KEYS.me) });
+export function pairingMatches(code: string, profileId: string) {
+  const lock = readLock();
+  return !!code && !!profileId && read(KEYS.code) === code && read(KEYS.me) === profileId && (!lock || lock === profileId);
+}
 export const savePairing = (code: string, profileId: string) => { write(KEYS.plan, null); write('jnt2_train_together', null); write(KEYS.code, code); write(KEYS.me, profileId); };
 export const saveSyncProfile = (profileId: string) => {
   if (read(KEYS.me) !== profileId) { write(KEYS.plan, null); write('jnt2_train_together', null); }
@@ -168,45 +179,85 @@ export function readPartnerPlan(code: string, profileId: string): PartnerPlan | 
 
 type PlanNotice = { kind: 'invite' | 'counter' | 'accept' | 'cancel' | 'decline'; eventId: string; expires: number };
 
-function pendingPlan(code: string, profileId: string): PlanNotice | undefined {
+type Delivery = 'local' | 'synced' | 'accepted' | 'unavailable';
+type StoredPlan = {
+  granted: true; code: string; profileId: string; plan: PartnerPlan;
+  published?: PartnerPlan; notice?: PlanNotice; delivery?: Delivery;
+};
+export const PLAN_CHANGED = 'jnt2-plan-delivery';
+
+function storedPlan(code: string, profileId: string): StoredPlan | undefined {
   if (!readPartnerPlan(code, profileId)) return;
-  try {
-    const notice = JSON.parse(read(KEYS.plan) ?? 'null')?.notice;
-    if (notice?.expires > Date.now() && /^plan-[0-9a-f]{24}$/.test(notice.eventId)) return notice;
-  } catch { /* No pending alert. */ }
+  try { return JSON.parse(read(KEYS.plan) ?? 'null') ?? undefined; } catch { return; }
 }
 
-// Persist the latest change atomically with the plan. Editing a cheer must not
-// lose an unsent invitation. Replacing a time while offline supersedes it.
-function planChange(code: string, profileId: string, next: PartnerPlan, other?: PartnerPlan): PlanNotice | undefined {
-  const before = readPartnerPlan(code, profileId);
-  if (before?.proposedAt === next.proposedAt && before?.declinedAt === next.declinedAt) return pendingPlan(code, profileId);
+export function planDelivery(code: string, profileId: string): string {
+  const stored = storedPlan(code, profileId);
+  if (!stored) return '';
+  const { proposedAt, declinedAt, canceledAt } = stored.plan;
+  const at = proposedAt ?? declinedAt ?? canceledAt ?? stored.notice?.expires;
+  if (at && at <= Date.now()) return '';
+  switch (stored.delivery) {
+    case 'local': return 'Saved on this phone · Waiting to sync';
+    case 'synced': return stored.notice ? 'Synced · Notification pending' : 'Synced';
+    case 'accepted': return 'Synced · Push service accepted the notification';
+    case 'unavailable': return 'Synced · Notification unavailable';
+    default: return '';
+  }
+}
+
+function updateDelivery(stored: StoredPlan) {
+  const next = JSON.stringify(stored);
+  if (read(KEYS.plan) === next) return;
+  write(KEYS.plan, next);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(PLAN_CHANGED));
+}
+function sameProposal(a: PartnerPlan, b: PartnerPlan) {
+  return a.proposedAt === b.proposedAt && a.declinedAt === b.declinedAt &&
+    a.canceledAt === b.canceledAt && a.proposalId === b.proposalId && a.accepted === b.accepted;
+}
+
+// A local edit is only a counterproposal if the other phone could have seen
+// the previous offer. Keep the latest alert until the proposed workout time.
+function planChange(stored: StoredPlan | undefined, next: PartnerPlan, other?: PartnerPlan): PlanNotice | undefined {
+  if (stored && sameProposal(stored.plan, next)) return stored.notice;
+  const before = stored?.published;
   const now = Date.now();
-  const at = next.proposedAt || next.declinedAt || before?.proposedAt;
+  const at = next.proposedAt || next.declinedAt || next.canceledAt || before?.proposedAt;
   if (!at || at <= now) return;
+  const accepting = next.proposedAt === other?.proposedAt && !next.replaces &&
+    (next.accepted || (!next.proposalId && !other?.proposalId));
   const kind = next.proposedAt
-    ? next.proposedAt === other?.proposedAt ? 'accept'
-      : (other?.proposedAt ?? 0) > now || (before?.proposedAt ?? 0) > now ? 'counter' : 'invite'
-    : next.declinedAt && next.declinedAt !== before?.proposedAt ? 'decline' : 'cancel';
+    ? accepting ? 'accept'
+      : !next.replaces && ((other?.proposedAt ?? 0) > now || (before?.proposedAt ?? 0) > now) ? 'counter' : 'invite'
+    : next.declinedAt ? 'decline' : 'cancel';
   const eventId = 'plan-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
-  return { kind, eventId, expires: Math.min(now + 3_600_000, at) };
+  return { kind, eventId, expires: at };
 }
 
 const sending = new Set<string>();
 export async function sendPlanNotice(config: CloudConfig, code: string, profileId: string, device: string,
-  published: PartnerPlan | undefined, fetchImpl: typeof fetch = fetch) {
-  const notice = pendingPlan(code, profileId);
-  const current = readPartnerPlan(code, profileId);
-  if (!notice || !published || !current || current.proposedAt !== published.proposedAt ||
-      current.declinedAt !== published.declinedAt || sending.has(notice.eventId)) return;
+  published: PartnerPlan | undefined, fetchImpl: typeof fetch = fetch, signal?: AbortSignal) {
+  const stored = storedPlan(code, profileId);
+  if (!published || !stored || !sameProposal(stored.plan, published) || !pairingMatches(code, profileId) || signal?.aborted) return;
+  stored.published = cleanPartnerPlan(published);
+  if (stored.delivery === 'local') stored.delivery = 'synced';
+  const notice = stored.notice;
+  if (notice && (notice.expires <= Date.now() || !/^plan-[0-9a-f]{24}$/.test(notice.eventId))) {
+    delete stored.notice;
+    stored.delivery = 'unavailable';
+  }
+  updateDelivery(stored);
+  if (!notice || !stored.notice || sending.has(notice.eventId) || !pairingMatches(code, profileId)) return;
   sending.add(notice.eventId);
   try {
-    const result = await callPush(config, { action: 'notify', code, device, kind: notice.kind, eventId: notice.eventId }, fetchImpl);
+    const result = await callPush(config, { action: 'notify', code, device, kind: notice.kind, eventId: notice.eventId }, fetchImpl, signal);
     if (!['accepted', 'duplicate', 'disabled', 'limited', 'missing', 'expired'].includes(result.status ?? '')) return;
-    const stored = JSON.parse(read(KEYS.plan) ?? 'null');
-    if (stored?.notice?.eventId === notice.eventId) {
-      delete stored.notice;
-      write(KEYS.plan, JSON.stringify(stored));
+    const latest = storedPlan(code, profileId);
+    if (latest?.notice?.eventId === notice.eventId && !signal?.aborted) {
+      delete latest.notice;
+      latest.delivery = result.status === 'accepted' || result.status === 'duplicate' ? 'accepted' : 'unavailable';
+      updateDelivery(latest);
     }
   } catch { /* Same event id retries after the next successful snapshot. */ }
   finally { sending.delete(notice.eventId); }
@@ -216,8 +267,12 @@ export function storePartnerPlan(code: string, profileId: string, plan: PartnerP
   if (!code || !profileId || read(KEYS.me) !== profileId || read(KEYS.code) !== code) return false;
   const clean = cleanPartnerPlan(plan);
   if (plan && (!clean || (plan.encouragement && !clean.encouragement)
-    || plan.proposedAt !== clean.proposedAt || plan.declinedAt !== clean.declinedAt)) return false;
-  const encoded = clean ? JSON.stringify({ granted: true, code, profileId, plan: clean, notice: planChange(code, profileId, clean, other) }) : null;
+    || plan.proposedAt !== clean.proposedAt || plan.declinedAt !== clean.declinedAt || plan.canceledAt !== clean.canceledAt || plan.proposalId !== clean.proposalId)) return false;
+  const stored = storedPlan(code, profileId);
+  const encoded = clean ? JSON.stringify({
+    granted: true, code, profileId, plan: clean, published: stored?.published, notice: planChange(stored, clean, other),
+    delivery: 'local',
+  }) : null;
   try {
     if (encoded === null) localStorage.removeItem(KEYS.plan);
     else localStorage.setItem(KEYS.plan, encoded);
