@@ -106,7 +106,9 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
         ? Array.from(log?.querySelectorAll<HTMLElement>('[data-date]') ?? []).find(el => el.dataset.date === jump.review)
         : log?.querySelector<HTMLElement>('[data-current="true"], .workout-finished');
       if (target) {
-        if (jump.manual) target.focus({ preventScroll: true });
+        // A lifter may have already tapped into this set while the scroll
+        // was waiting for a frame. Keep the keyboard and input focus there.
+        if (jump.manual && !target.contains(document.activeElement)) target.focus({ preventScroll: true });
         const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         const behavior = reduced ? 'instant' : 'smooth';
         if (focus) {

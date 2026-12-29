@@ -138,9 +138,23 @@ try {
     await page.getByRole('button', { name: 'Return to Curl' }).waitFor();
     assert.deepEqual(await read(page), logged, 'deferring never edits the saved workout');
     await tap(page, 'Pause workout');
+    // Focus the load as soon as resume unlocks it, before the scheduled
+    // scroll to this set. A late focus change would interrupt typing.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('[role="dialog"]')) return;
+        const input = document.querySelector('.log-set[data-current="true"] input:enabled');
+        if (!input || input.closest('[inert]')) return;
+        input.focus();
+        if (document.activeElement === input) observer.disconnect();
+      });
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled', 'inert'] });
+    });
     await tap(page, 'Resume workout');
     await page.getByRole('button', { name: 'Resume workout' }).waitFor({ state: 'detached' });
     await active(page, 'Dip');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await load.evaluate(input => document.activeElement === input), 'resume scroll must preserve input focus');
     await load.fill('0');
     await reps.fill('10');
     assert.equal(await load.inputValue(), '0');
