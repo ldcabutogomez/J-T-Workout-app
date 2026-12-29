@@ -1,4 +1,11 @@
-export type Kind = 'trained' | 'pr' | 'badge' | 'taunt';
+const planMessages = {
+  invite: 'invited you to train',
+  accept: 'accepted your workout invitation',
+  counter: 'suggested another training time',
+  cancel: 'canceled a training plan',
+  decline: 'declined your workout invitation',
+};
+export type Kind = keyof typeof planMessages | 'trained' | 'pr' | 'badge' | 'taunt';
 export type Alert = { kind: 'test' } | { kind: Kind; name: string; detail: string; eventId?: string };
 type Sent = Record<string, unknown>;
 type Delivery = {
@@ -7,11 +14,20 @@ type Delivery = {
   remove: () => Promise<void>;
 };
 
+export const isPlan = (kind: Kind): kind is keyof typeof planMessages => Object.hasOwn(planMessages, kind);
+
+export function validEvent(kind: Kind, id: unknown) {
+  if (isPlan(kind)) return typeof id === 'string' && /^plan-[a-f0-9]{24}$/.test(id);
+  return id === undefined || (kind !== 'taunt' && typeof id === 'string' && /^workout-[a-z0-9]{6,24}$/.test(id));
+}
+
 function message(alert: Alert, prefs: Record<string, boolean>) {
   if (alert.kind === 'test') {
     return { key: 'test', title: 'J&T test notification', body: 'This phone can receive notifications.' };
   }
   const { name, detail, kind } = alert;
+  if (isPlan(kind)) return (prefs.plans ?? prefs.partner) === false ? null :
+    { key: kind, title: `${name} ${planMessages[kind]}`, body: 'Open Together for the latest plan.' };
   if (kind === 'taunt') return prefs.taunts === false ? null :
     { key: kind, title: `${name} sent you a taunt 😏`, body: 'Open Together to read it.' };
   const extra = prefs.shoutouts !== false && (kind === 'pr' || kind === 'badge');
@@ -32,11 +48,13 @@ export async function deliver(sub: { prefs: Record<string, boolean>; last_sent: 
   const { key, title, body } = msg;
   const eventId = alert.kind === 'test' ? undefined : alert.eventId;
   const before = sub.last_sent ?? {};
-  const recent = Object.entries(before).filter(([k, v]) => k.startsWith('workout-') && Number(v) > now - 3_600_000);
+  const isEvent = (k: string) => k.startsWith('workout-') || k.startsWith('plan-');
+  const recent = Object.entries(before).filter(([k, v]) => isEvent(k) && Number(v) > now - 3_600_000);
   if (eventId && recent.some(([k]) => k === eventId)) return 'duplicate';
   if (Number(before.sending) > now - 60_000) return 'retry';
   if (eventId) {
-    if (recent.length >= 12) return 'limited';
+    const prefix = eventId.startsWith('plan-') ? 'plan-' : 'workout-';
+    if (recent.filter(([key]) => key.startsWith(prefix)).length >= 12) return 'limited';
   } else {
     const wait = key === 'test' ? 30_000 : key === 'taunt' ? 600_000 : 300_000;
     if (Number(before[key]) > now - wait) return 'limited';
@@ -54,7 +72,7 @@ export async function deliver(sub: { prefs: Record<string, boolean>; last_sent: 
     await io.replace(claim, before);
     return 'retry';
   }
-  const next: Sent = Object.fromEntries(Object.entries(before).filter(([k]) => k !== 'sending' && !k.startsWith('workout-')));
+  const next: Sent = Object.fromEntries(Object.entries(before).filter(([k]) => k !== 'sending' && !isEvent(k)));
   for (const [k, v] of recent) next[k] = v;
   if (eventId) next[eventId] = now;
   next[key] = now;

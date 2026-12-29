@@ -1,9 +1,11 @@
+import { SettingsSection } from './SettingsSections';
 import { Bell } from 'lucide-react';
 import type { PushPrefs } from '../sync/push';
 import type { usePartnerPush } from '../sync/usePartnerPush';
 
 const PREF_LABELS: { key: keyof PushPrefs; label: string; hint: string }[] = [
   { key: 'partner', label: 'Partner trained', hint: 'Every completed workout, even when your partner keeps it off Activity.' },
+  { key: 'plans', label: 'Training invitations and updates', hint: 'When your partner invites you, accepts, suggests another time or cancels.' },
   { key: 'shoutouts', label: 'PRs and badges', hint: 'When your partner hits a PR or unlocks a badge.' },
   { key: 'taunts', label: 'Taunts', hint: 'When your partner sends you one.' },
   { key: 'reminder', label: 'Workout reminder', hint: 'At your chosen time on training days, if you have not trained yet.' },
@@ -16,8 +18,7 @@ export function NotificationsPanel({ push }: { push: ReturnType<typeof usePartne
   const { support, linked, settings, connected, busy, update, test, message } = push;
   if (!push.configured) return null;
   return (
-    <section id="notifications" className="card p-5 space-y-3 scroll-mt-20">
-      <h2 className="flex items-center gap-2 text-lg font-black"><Bell className="h-5 w-5" aria-hidden /> Notifications</h2>
+    <SettingsSection id="notifications" title="Notifications" icon={<Bell size={19} aria-hidden />}>
       {!linked ? (
         <p className="text-xs text-muted">Link with your partner on the Together tab first. Notifications go between your two phones.</p>
       ) : support === 'needs-install' ? (
@@ -61,6 +62,6 @@ export function NotificationsPanel({ push }: { push: ReturnType<typeof usePartne
           )}
         </>
       )}
-    </section>
+    </SettingsSection>
   );
 }

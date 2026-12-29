@@ -6,6 +6,8 @@ import { rollMissed } from '../engine/rollover';
 import { addDays, defaultSchedule, fromDateKey, mondayOf, monthStartOf, todayKey, sharedWeek, WEEKDAY_LABELS } from '../engine/schedule';
 import { historyForCycle, profileCycleId } from '../engine/cycles';
 import { normalizeWeight } from '../engine/jnt2Engine';
+import { PartnerTimeline } from './PartnerTimeline';
+import { LivePartner } from './LivePartner';
 import { TrainingTogether } from './TrainingTogether';
 import type { PairingUi } from './TogetherTab';
 import { meetingState, partnerMilestones, sharedPlan, type MonthRecap, type PartnerPlan, type SharedPlan } from '../engine/partnerPlan';
@@ -101,7 +103,7 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
       report('Plans changed in another tab. Review them and try again.');
       return false;
     }
-    if (!code || !storePartnerPlan(code, profile.id, next)) {
+    if (!code || !storePartnerPlan(code, profile.id, next, other)) {
       report('Could not save on this phone. Check storage and pairing, then try again.');
       return false;
     }
@@ -122,6 +124,8 @@ export function PartnerCalendar({ profile, history, partner, pairing, onUpdatePr
   return <>
     <TrainingTogether name={otherName} plan={plan} meeting={meeting} pairing={pairing} feedback={feedback}
       save={savePlan} onSync={onSync} day={day} open={openOptions} close={() => setDay(undefined)} />
+    {code && partner && <LivePartner partner={partner} />}
+    {code && partner && <PartnerTimeline key={partner.deviceId} profile={profile} history={history} partner={partner} code={code} />}
     <section className="card training-review partner-calendar">
       <div>
         <h2 id="partner-week" tabIndex={-1}>Weekly calendars</h2>

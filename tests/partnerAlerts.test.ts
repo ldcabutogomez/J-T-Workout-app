@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deliver, type Alert } from '../supabase/functions/push-api/delivery';
-import { clearPairing, savePairing } from '../src/sync/cloud';
+import { deliver, validEvent, type Alert } from '../supabase/functions/push-api/delivery';
+import { clearPairing, savePairing, storePartnerPlan, readPartnerPlan, sendPlanNotice } from '../src/sync/cloud';
 import { queueWorkoutAlert, flushWorkoutAlerts } from '../src/sync/workoutAlerts';
 import { communityEndpoint, pairedAvatar, pullMembers, upsertMember } from '../src/sync/community';
 import { disablePush } from '../src/sync/push';
@@ -156,4 +156,62 @@ test('private thumbnail is joined locally on both profile and device, never name
     assert.doesNotMatch(String(init?.body), /avatar|data:image|workout|weekCodes/);
     return new Response(null, { status: 204 });
   });
+});
+
+test('plan alerts respect opt-out, have their own limits, and deduplicate across workout pushes', async () => {
+  const f = fixture({ plans: true, partner: false });
+  const kinds = ['invite', 'counter', 'accept', 'cancel', 'decline'] as const;
+  const planEvent = (i: number) => ({ ...event, eventId: 'plan-' + i.toString(16).padStart(24, '0'), kind: kinds[i % kinds.length] });
+  for (let i = 0; i < 12; i++) {
+    const input = planEvent(i);
+    assert.equal(validEvent(input.kind, input.eventId), true);
+    assert.equal(validEvent(input.kind, event.eventId), false);
+    assert.equal(validEvent('trained', input.eventId), false);
+    assert.equal(await f.send(input), 'accepted');
+    assert.equal(await f.send(input), 'duplicate');
+    assert.equal(f.messages[i].url, './?open=together');
+    assert.doesNotMatch(JSON.stringify(f.messages[i]), /Squat|code|photo|proposedAt/);
+  }
+  assert.equal(new Set(f.messages.map(m => m.title)).size, 5);
+  assert.equal(await f.send(planEvent(12)), 'limited');
+  assert.equal(await f.send(event), 'accepted');
+  assert.equal(await f.send(planEvent(1)), 'duplicate');
+  assert.equal(await f.send(planEvent(12), now + 3600001), 'accepted');
+  assert.equal(await fixture({ partner: true, plans: false }).send(planEvent(1)), 'disabled');
+  assert.equal(await fixture({ partner: false }).send(planEvent(1)), 'disabled');
+});
+
+test('latest plan retries only after publication, survives cheer edits, and stops on unlink', async () => {
+  const { code, profileId, deviceId } = owner;
+  savePairing(code, profileId);
+  const stamp = Date.now() + 86400000;
+  const first = { proposedAt: stamp };
+  const second = { proposedAt: stamp + 60000 };
+  const calls: { kind: string; eventId: string }[] = [];
+  const mock: typeof fetch = async (_, init) => {
+    calls.push(JSON.parse(String(init?.body)));
+    if (calls.length === 1) throw new Error('offline');
+    return Response.json({ ok: true, status: 'accepted' });
+  };
+  const publish = (value?: typeof first) => sendPlanNotice(config, code, profileId, deviceId, value, mock);
+  assert.ok(storePartnerPlan(code, profileId, first));
+  await publish();
+  assert.equal(calls.length, 0);
+  await publish(first);
+  assert.equal(calls[0].kind, 'invite');
+  assert.ok(storePartnerPlan(code, profileId, { ...first, encouragement: { text: 'Keep going', at: Date.now() } }));
+  await Promise.all([publish(first), publish(first)]);
+  await publish(first);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].eventId, calls[1].eventId);
+  assert.ok(storePartnerPlan(code, profileId, second, first));
+  await publish(first);
+  assert.equal(calls.length, 2);
+  await publish(second);
+  assert.equal(calls[2].kind, 'counter');
+  assert.ok(storePartnerPlan(code, profileId, first, first));
+  assert.deepEqual(readPartnerPlan(code, profileId), first);
+  clearPairing();
+  await publish(first);
+  assert.equal(calls.length, 3);
 });

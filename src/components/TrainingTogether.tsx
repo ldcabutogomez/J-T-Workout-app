@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, CalendarCheck, CalendarDays, CalendarPlus, ChevronRight, Copy, Heart, Link2, RefreshCw, Target, X } from 'lucide-react';
 import type { MeetingState, PartnerPlan } from '../engine/partnerPlan';
@@ -35,6 +35,23 @@ function meetingText({ kind, mine, other }: MeetingState, name: string) {
   }
 }
 
+function Countdown({ at }: { at: number }) {
+  const [now, update] = useState(Date.now);
+  useEffect(() => {
+    const tick = () => update(Date.now());
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, []);
+  const seconds = Math.max(0, Math.ceil((at - now) / 1000));
+  const days = Math.floor(seconds / 86400);
+  const clock = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(v => String(v).padStart(2, '0')).join(':');
+  return <span role="timer" className="meeting-countdown">
+    {seconds ? `Starts in ${days ? days + 'd ' : ''}${clock}` : 'Starting now'}
+  </span>;
+}
+
 export function TrainingTogether(props: Props) {
   const { meeting, name, pairing, feedback, day, open } = props;
   const [label, time, action] = meetingText(meeting, name);
@@ -46,6 +63,7 @@ export function TrainingTogether(props: Props) {
           <span className="invite-icon"><Icon aria-hidden size={23} /></span>
           <span className="invite-copy">
             <strong>Training together</strong>
+            {meeting.kind === 'confirmed' && <Countdown at={meeting.mine} />}
             <span>{label && <b>{label} · </b>}{time}</span>
           </span>
           <span className="invite-cta">{action}<ChevronRight aria-hidden size={18} /></span>

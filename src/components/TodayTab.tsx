@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import './workout-controls.css';
 import { TapButton } from './TapButton';
 import type { DashboardCard } from '../lib/personalization';
 import { CornerCard } from './Corner';
@@ -21,7 +23,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { LoggedExercise, LoggedSet, RunSession, SourceReference, UserProfile, WorkoutSession } from '../types';
 import { getDayPrescription } from '../engine/jnt2Engine';
 import { missingTrainingMaxes } from '../engine/sessionEngine';
-import { Maximize, Minimize, AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, CalendarPlus, Clock3, Dumbbell, Check, ChevronDown, Footprints, GripVertical, HelpCircle, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { Maximize, Minimize, AlertTriangle, ArrowDown, ArrowUp, ArrowUpRight, CalendarPlus, Clock3, Dumbbell, Check, ChevronDown, Footprints, GripVertical, HelpCircle, List, Minus, Pause, Play, Plus, RotateCcw } from 'lucide-react';
 import { priorContext } from '../engine/encouragement';
 import { useDialog } from '../lib/useDialog';
 import { warmupSets } from '../engine/warmup';
@@ -75,6 +77,7 @@ interface TodayTabProps {
   onStartWorkout: () => void;
   saving: boolean;
   onViewChange: (view: 'full' | 'focus') => void;
+  controlTarget: HTMLDivElement | null;
   restMountRef: React.Ref<HTMLDivElement>;
   onRestSlotChange?: (slotId?: string) => void;
   onLogSet: (slotId: string, setId: string, reps: number, load: number, rir: number, amrapDeclined?: boolean) => Promise<boolean>;
@@ -122,7 +125,7 @@ export function TodayTab({
   profile,
   activeSession,
   onStartWorkout,
-  saving, onViewChange, restMountRef, onRestSlotChange,
+  saving, onViewChange, controlTarget, restMountRef, onRestSlotChange,
   onLogSet,
   onUndoSet,
   onBackoffDecision,
@@ -352,7 +355,7 @@ export function TodayTab({
         </div>
       </div>}
       <aside className="session-monitor" aria-label="Workout overview">
-        <SessionProgress session={activeSession} profile={profile} history={history} onPause={() => onPause(step?.exercise.slotId)}
+        <SessionProgress controlTarget={controlTarget} restMountRef={restMountRef} session={activeSession} profile={profile} history={history} onPause={() => onPause(step?.exercise.slotId)}
           focus={focus} saving={saving} onNavigate={navigation.show} onViewChange={view => { navigation.resume(); onViewChange(view); }} />
         {!focus && <div className="card session-controls">
           <div className="flex gap-2">
@@ -435,7 +438,6 @@ export function TodayTab({
                 <p className="eyebrow">{custom ? 'Custom' : exercise.isExtra ? 'Optional' : exercise.tier} · Exercise {exerciseIndex + 1} of {activeSession.exercises.length}</p>
                 <h1 aria-label={exercise.exerciseName}>{title}</h1>
               </div>
-              <div ref={restMountRef} />
             </div>
           ) : <div className="exercise-head">
             <div className="mb-1 flex items-center justify-between gap-2">
@@ -746,7 +748,7 @@ function WeekCard({ profile, streak, battery }: { profile: UserProfile; streak: 
   );
 }
 
-function SessionProgress({ session, profile, history, onPause, focus, saving, onNavigate, onViewChange }: {
+function SessionProgress({ session, profile, history, onPause, focus, saving, onNavigate, onViewChange, controlTarget, restMountRef }: Pick<TodayTabProps, 'controlTarget' | 'restMountRef'> & {
   session: WorkoutSession;
   profile: UserProfile;
   history: WorkoutSession[];
@@ -769,39 +771,43 @@ function SessionProgress({ session, profile, history, onPause, focus, saving, on
     return () => window.clearInterval(timer);
   }, [session.timer?.runningSince]);
   const running = session.timer?.runningSince !== null;
+  const elapsed = formatWorkoutElapsed(workoutElapsedMs(session, now));
+  const allDone = sets.length > 0 && done === sets.length;
+  const navigator = (
+    <div className="workout-exercises">
+      <button type="button" aria-label="Open exercise navigator" aria-haspopup="dialog" onClick={onNavigate}>
+        <ProgressRing value={done} max={sets.length} size={22} stroke={3} label={done + ' logged sets'}>
+          {allDone ? <Check aria-hidden /> : <List aria-hidden />}
+        </ProgressRing>
+        <span>Exercises<strong>{done}/{sets.length} sets</strong></span>
+      </button>
+      <div role="progressbar" aria-label="Sets completed" aria-valuemin={0} aria-valuemax={sets.length}
+        aria-valuenow={done} aria-valuetext={done + ' of ' + sets.length + ' sets · ' + pct + '%'}>
+        <div style={{ width: pct + '%' }} />
+      </div>
+    </div>
+  );
   return (
     <>
-    <div className="card session-stats">
-      <div className="session-toolbar">
-        {focus && <button className="focus-elapsed" type="button" onClick={() => onPause()} disabled={saving || !running} aria-label="Pause workout">
-          <span><Pause size={14} aria-hidden /> Pause</span>
-          {formatWorkoutElapsed(workoutElapsedMs(session, now))}
-        </button>}
-        <WorkoutEstimate session={session} history={history} now={now} />
-        {!session.isEditingCompleted && <button type="button" className="change-view" disabled={saving} onClick={() => onViewChange(focus ? 'full' : 'focus')}>
-          {focus ? <><Maximize size={15} aria-hidden />Full view</> : <><Minimize size={15} aria-hidden />Focus mode</>}
-        </button>}
+    <div className="card session-stats workout-overview" role="group" aria-label="Live workout statistics">
+      <div>
+        <div className="workout-volume">Volume <strong>{volume.toLocaleString()}</strong> {session.settingsSnapshot.unit}</div>
+        {allDone ? <span className="text-ok">All sets done — nice work!</span> : <WorkoutEstimate session={session} history={history} now={now} />}
       </div>
-      {!focus && <div className="session-totals" aria-label="Live workout statistics">
-        <div className="min-w-0"><span className="block text-xs font-medium text-muted">Volume</span><strong className="font-mono text-lg">{volume.toLocaleString()}</strong><span className="ml-1 text-xs text-muted">{session.settingsSnapshot.unit}</span></div>
-        <div className="min-w-0"><span className="block text-xs font-medium text-muted">Elapsed</span><strong className="font-mono text-lg">{formatWorkoutElapsed(workoutElapsedMs(session, now))}</strong></div>
-        {!session.isEditingCompleted && <button type="button" onClick={() => onPause()} disabled={saving || !running}
-          className="pause-action" aria-label="Pause workout"><Pause size={17} aria-hidden />Pause</button>}
-      </div>}
-      <div className="session-progress">
-      <button type="button" aria-label="Open exercise navigator" aria-haspopup="dialog" onClick={onNavigate}>
-        <ProgressRing value={done} max={sets.length} size={19} stroke={3} label={done + ' logged sets'} /> Exercises
-      </button>
-      <div role="progressbar" aria-valuemin={0} aria-valuemax={sets.length} aria-valuenow={done} aria-label="Sets completed">
-      <div className="flex justify-between text-xs font-semibold text-muted mb-1">
-        <span>{done === sets.length ? 'All sets done — nice work!' : `${done} of ${sets.length} sets`}</span>
-        <span className="font-mono">{pct}%</span>
-      </div>
-      <div className="h-2 rounded-full bg-sunk overflow-hidden">
-        <div className={`h-full rounded-full transition-all duration-500 ${done === sets.length ? 'bg-ok' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
-      </div>
-      </div>
-      </div>
+      {session.isEditingCompleted
+        ? <><span>Elapsed {elapsed}</span>{navigator}</>
+        : controlTarget && createPortal(
+          <div className="workout-controls" role="group" aria-label="Workout controls">
+            {navigator}
+            <button type="button" onClick={() => onPause()} disabled={saving || !running} aria-label="Pause workout" aria-describedby="workout-elapsed">
+              <Pause aria-hidden /><span>Pause<strong id="workout-elapsed"><span className="sr-only">Elapsed </span>{elapsed}</strong></span>
+            </button>
+            <div ref={restMountRef} />
+            <button type="button" className="workout-view" disabled={saving} onClick={() => onViewChange(focus ? 'full' : 'focus')}>
+              {focus ? <><Maximize aria-hidden />Full view</> : <><Minimize aria-hidden />Focus mode</>}
+            </button>
+          </div>, controlTarget
+        )}
     </div>
     {muscles && <AnatomyMap gender={profile.gender ?? 'male'} muscles={muscles} compact />}
     </>

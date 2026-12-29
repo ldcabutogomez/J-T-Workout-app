@@ -8,6 +8,8 @@ On iPhone, push only works after the app is added to the Home Screen (Share > Ad
 ## 1. Database
 Run the whole of `supabase/schema.sql` in the SQL editor (the push block at the bottom creates `push_subscriptions`).
 
+For the optional private timeline, apply `supabase/partner-timeline.sql` after the base schema. It creates a separate table with no direct anonymous or signed-in access. Installations with existing partner sync only need this additional script.
+
 ## 2. VAPID keys
 ```sh
 npx web-push generate-vapid-keys
@@ -22,6 +24,7 @@ supabase secrets set VAPID_PUBLIC_KEY=<public> VAPID_PRIVATE_KEY=<private> VAPID
 ## 4. Deploy the functions
 ```sh
 supabase functions deploy push-api --no-verify-jwt
+supabase functions deploy partner-timeline --no-verify-jwt
 supabase functions deploy send-reminders --no-verify-jwt
 ```
 `--no-verify-jwt` is intentional: like the sync functions, the secret pairing code is the credential, and

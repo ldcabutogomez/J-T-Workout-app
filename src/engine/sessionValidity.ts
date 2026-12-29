@@ -66,8 +66,15 @@ export function weeklyCounts(sessions: WorkoutSession[]): Map<number, number> {
   return counts;
 }
 
-/** Credit totals are fractional once partial workouts count; show at most one decimal ("2.8"). */
-export const fmtCount = (value: number): string => String(Number(value.toFixed(1)));
+/** Keep one decimal unless rounding would turn partial credit into a whole session or zero. */
+export function fmtCount(value: number): string {
+  const rounded = Number(value.toFixed(1));
+  if (!Number.isInteger(rounded) || Math.abs(value - rounded) <= 1e-9) return String(rounded);
+  const precise = Number(value.toFixed(2));
+  if (precise !== rounded) return String(precise);
+  if (rounded === 0 && value > 0) return '<0.01';
+  return (value < rounded ? '<' : '>') + rounded;
+}
 
 /** True once a (possibly fractional) weekly total reaches the goal, tolerating float error. */
 export const meetsGoal = (count: number, goal: number): boolean => count >= goal - 1e-9;

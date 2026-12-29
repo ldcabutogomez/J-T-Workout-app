@@ -33,6 +33,7 @@ const meeting = when + 86400000;
 const shared = snapshotFromHistory(partner, history.map(session => ({ ...session, profileId: partner.id })),
   when, 'second-device', { pair: { proposedAt: meeting, encouragement: { text: 'Nice lift!', at: when } } });
 const calls = [];
+const notifications = [];
 const errors = [];
 const engine = process.env.JNT2_WEBKIT === '1' ? webkit : chromium;
 let server;
@@ -63,6 +64,13 @@ try {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === origin && !url.pathname.startsWith(fixtures)) return route.continue();
+    if (url.origin === origin && url.pathname === fixtures + '/functions/v1/push-api') {
+      const body = request.postDataJSON();
+      assert.equal(body.action, 'notify');
+      assert.match(body.eventId, /^plan-[a-f0-9]{24}$/);
+      notifications.push(body);
+      return route.fulfill({ json: { ok: true, status: 'accepted' } });
+    }
     if (url.origin !== origin || !/^\/training-fixture\/rest\/v1\/rpc\/(push_snapshot|pull_snapshots)$/.test(url.pathname)) {
       errors.push('Unexpected external traffic');
       return route.abort();
@@ -167,6 +175,7 @@ try {
   await go('Accept time');
   await waitForPush(snapshot => snapshot?.pair?.proposedAt === meeting);
   await card.filter({ hasText: 'Meeting together' }).waitFor();
+  await card.getByRole('timer').filter({ hasText: 'Starts in 1d 00:00:00' }).waitFor();
   await go('Match Taylor · 4 days');
   await page.getByRole('heading', { name: 'Shared monthly goal' }).waitFor();
   await waitForPush(snapshot => snapshot?.pair?.goal === 4);
@@ -231,6 +240,12 @@ try {
   await go('Withdraw proposal');
   await waitForPush(snapshot => !!snapshot?.pair && !snapshot.pair.proposedAt && !snapshot.pair.declinedAt);
   assert.doesNotMatch(JSON.stringify(calls), /private setup|actualReps|setId|Back Squat|accessoryIdeas/);
+  assert.equal(await card.getByRole('timer').count(), 0);
+  for (let i = 0; i < 40 && notifications.length < 7; i++) await page.waitForTimeout(50);
+  assert.deepEqual(notifications.map(n => n.kind), ['accept', 'counter', 'decline', 'accept', 'cancel', 'invite', 'cancel']);
+  assert.equal(new Set(notifications.map(n => n.eventId)).size, 7);
+  assert.doesNotMatch(JSON.stringify(notifications), /proposedAt|encouragement|actualReps|photo|Taylor/);
+  console.log('PASS confirmed countdown and private plan alerts with no extra notifications on cheers, sync or reload');
   await control('Stop sharing plans and recaps', 'switch').tap();
   await waitForPush(snapshot => !!snapshot && !snapshot.pair);
   assert.equal(await page.evaluate(() => localStorage.getItem('jnt2_partner_plan')), null);

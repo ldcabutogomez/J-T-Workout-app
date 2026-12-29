@@ -1,9 +1,18 @@
 import { ArrowDown, ArrowUp, Check } from 'lucide-react';
 import { CARDS, DEFAULT_CARDS, WALLPAPERS, moveCard, type Wallpaper } from '../lib/personalization';
 import type { UserProfile } from '../types';
+import { useWallpaperStatus } from '../lib/useWallpaper';
 import '../personalization.css';
 
+const descriptions = {
+  loading: 'Loading full resolution…',
+  cached: 'Ready offline',
+  temporary: 'Visible now. Check storage to save it offline.',
+  unavailable: 'Unavailable. Showing Shore Acres until the photo downloads.',
+};
+
 export function Personalization({ profile, onUpdate }: { profile: UserProfile; onUpdate: (updated: UserProfile) => void }) {
+  const status = useWallpaperStatus();
   const order = profile.dashboardOrder ?? DEFAULT_CARDS;
   return (
     <>
@@ -17,6 +26,12 @@ export function Personalization({ profile, onUpdate }: { profile: UserProfile; o
             {WALLPAPERS[key]}
           </button>;
         })}
+      </div>
+      <div className="flex items-center gap-2 text-xs text-muted" role="status">
+        <span className="flex-1">{status && status.photo === profile.wallpaper
+          ? <><strong className="text-ink">{WALLPAPERS[status.photo]}</strong> · {descriptions[status.phase]}</>
+          : 'Shore Acres and Minimal are included. Other photos download when selected.'}</span>
+        {status?.retry && <button type="button" className="btn-secondary" onClick={status.retry}>Retry wallpaper</button>}
       </div>
       <details className="dashboard-order">
         <summary>Arrange Today cards</summary>

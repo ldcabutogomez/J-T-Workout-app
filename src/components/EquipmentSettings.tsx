@@ -1,3 +1,4 @@
+import { useSettingsSection } from './SettingsSections';
 import { useState } from 'react';
 import { Check, Dumbbell, Plus, X } from 'lucide-react';
 import type { UserProfile } from '../types';
@@ -18,6 +19,7 @@ function draftGym(profile: UserProfile): GymProfile {
 }
 
 export function EquipmentSettings({ profile, onSave }: { profile: UserProfile; onSave: SaveEquipment }) {
+  const { open, toggle } = useSettingsSection('gym-profiles', false);
   const preferences = profile.equipment ?? emptyEquipment();
   const active = gymFor(preferences, profile.unit);
   const [editing, setEditing] = useState<GymProfile>();
@@ -49,8 +51,8 @@ export function EquipmentSettings({ profile, onSave }: { profile: UserProfile; o
     void save({ ...preferences, gyms: [...list, gym], active: { ...preferences.active, [profile.unit]: gym.id } });
   }
   return (
-    <details className="card gym-settings">
-      <summary><Dumbbell size={20} aria-hidden /><span>Gym profiles<small>{active?.name ?? 'Standard equipment'} · {profile.unit}</small></span></summary>
+    <details className="card gym-settings" open={open}>
+      <summary onClick={event => { event.preventDefault(); toggle(); }}><Dumbbell size={20} aria-hidden /><span>Gym profiles<small>{active?.name ?? 'Standard equipment'} · {profile.unit}</small></span></summary>
       <p>Customize plate changes and weight buttons. Your training maxes, targets and saved sets stay the same. Each gym uses the unit you chose when creating it.</p>
       {editing ? <GymEditor key={editing.id} gym={editing} others={gyms} busy={busy} onSave={saveGym} onCancel={() => setEditing(undefined)} /> : <>
         <div className="gym-row">

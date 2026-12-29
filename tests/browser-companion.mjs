@@ -33,12 +33,22 @@ const errors = [];
 const forbidden = [];
 // The service worker controls the page after reload. Serve the fixture at
 // the loopback origin so both WebKit and Chromium see the same response.
+const photoReads = [];
 let reads = 0;
 const server = await preview({
-  configFile: false, preview: { host: '127.0.0.1', port: 0 },
+  configFile: false, build: { outDir: process.env.JNT2_TEST_DIST || 'dist' }, preview: { host: '127.0.0.1', port: 0 },
   plugins: [{
     name: 'synthetic-corner-export',
     configurePreviewServer({ middlewares }) {
+      middlewares.use((req, res, next) => {
+        const photo = req.url.match(/\/assets\/(alpine|dusk|evergreen|pacific)-[\w-]+\.webp/);
+        if (!photo) return next();
+        photoReads.push(photo[1]);
+        // A corrupt download must not poison the cache.
+        if (photoReads.length === 1) {
+          res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' }).end('bad');
+        } else next();
+      });
       middlewares.use('/api/export/json', (req, res) => {
         if (req.method !== 'GET') {
           forbidden.push(req.method);
@@ -85,19 +95,63 @@ try {
   await btn('Start workout').waitFor();
   await go('Settings');
   await page.locator('.wallpaper-choices').waitFor();
-  const wallpapers = ['Alpine', 'Pacific', 'Evergreen', 'Dusk', 'Minimal', 'Shore Acres'];
-  for (const label of wallpapers) {
-    await go(label);
-    const key = label === 'Shore Acres' ? 'shore' : label.toLowerCase();
-    await page.waitForFunction(key => document.documentElement.dataset.wallpaper === key, key);
-    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'blue');
-    // WebKit can keep the old image until the pseudo-element has repainted.
-    await page.waitForFunction(key => {
-      const image = getComputedStyle(document.getElementById('root'), '::before').backgroundImage;
-      return key === 'minimal' ? image === 'none' : image.includes(key === 'shore' ? '/coast-' : '/' + key + '-');
-    }, key);
-  }
+  const backdrop = key => page.waitForFunction(key => {
+    const image = getComputedStyle(document.getElementById('root'), '::before').backgroundImage;
+    if (key === 'minimal') return image === 'none';
+    if (key === 'shore') return image.includes('/coast-');
+    return document.documentElement.dataset.wallpaperReady === key && image.includes('blob:');
+  }, key);
+  const fullSize = async key => {
+    await backdrop(key);
+    const smallestSide = await page.evaluate(async () => {
+      const image = new Image();
+      image.src = getComputedStyle(document.getElementById('root'), '::before').backgroundImage.split('"')[1];
+      await image.decode();
+      return Math.min(image.naturalWidth, image.naturalHeight);
+    });
+    assert.ok(smallestSide >= 2400, 'Full resolution ' + key);
+  };
+  assert.ok(await btn('Alpine').locator('span').evaluate(el => getComputedStyle(el).backgroundImage.includes('data:image/webp')));
+  assert.deepEqual(photoReads, [], 'Install and previews download no full wallpapers');
+  await go('Alpine');
+  await page.getByText(/Unavailable. Showing Shore Acres/).waitFor();
+  await backdrop('shore');
+  await go('Retry wallpaper');
+  await fullSize('alpine');
+  await page.getByText(/Alpine · Ready offline/).waitFor();
+  assert.deepEqual(photoReads, ['alpine', 'alpine']);
+  if (engine === chromium) {
+    await context.setOffline(true);
+    await go('Pacific');
+    await page.getByText(/Unavailable. Showing Shore Acres/).waitFor();
+    await backdrop('shore');
+    await context.setOffline(false);
+  } else await go('Pacific');
+  await fullSize('pacific');
+  await page.evaluate(() => {
+    const put = Cache.prototype.put;
+    Cache.prototype.put = function (key, value) {
+      if (String(key).includes('/evergreen-')) {
+        Cache.prototype.put = put;
+        return Promise.reject(new Error('Synthetic quota error'));
+      }
+      return put.call(this, key, value);
+    };
+  });
   await go('Evergreen');
+  await fullSize('evergreen');
+  await page.getByText(/Visible now. Check storage/).waitFor();
+  await go('Retry wallpaper');
+  await page.getByText(/Evergreen · Ready offline/).waitFor();
+  await go('Dusk');
+  await fullSize('dusk');
+  await go('Minimal');
+  await backdrop('minimal');
+  await go('Shore Acres');
+  await backdrop('shore');
+  await go('Evergreen');
+  await backdrop('evergreen');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'blue');
   await page.getByText('Arrange Today cards', { exact: true }).click();
   await go('Move Weekly goal up');
   await page.locator('.dashboard-order li').nth(2).getByText('Weekly goal').waitFor();
@@ -107,13 +161,20 @@ try {
   await checkWidth();
   await page.reload();
   await btn('Start workout').waitFor();
-  await page.waitForFunction(() => document.documentElement.dataset.wallpaper === 'evergreen');
+  await backdrop('evergreen');
   const cached = await page.evaluate(async () => {
-    const cache = await caches.open((await caches.keys()).find(key => key.startsWith('jnt2-app-')));
-    return (await cache.keys()).map(req => req.url);
+    const urls = async key => (await (await caches.open(key)).keys()).map(req => req.url);
+    return {
+      app: await urls((await caches.keys()).find(key => key.startsWith('jnt2-app-'))),
+      photos: await urls('jnt2-wallpapers-v1'),
+    };
   });
-  for (const name of ['alpine', 'pacific', 'evergreen', 'dusk']) assert.ok(cached.some(url => url.includes('/' + name + '-')));
-  console.log('PASS six wallpapers, independent accent, local card ordering, reload and cached assets');
+  for (const name of ['alpine', 'pacific', 'evergreen', 'dusk']) {
+    assert.ok(!cached.app.some(url => url.includes('/' + name + '-')));
+    assert.ok(cached.photos.some(url => url.includes('/' + name + '-')));
+  }
+  assert.deepEqual(photoReads, ['alpine', 'alpine', 'pacific', 'evergreen', 'evergreen', 'dusk']);
+  console.log('PASS six wallpapers, on-demand originals, offline retries, quota, accent, local card order and reload');
 
   await go('Settings');
   assert.ok(await btn('Choose Corner file').isDisabled());
@@ -159,6 +220,7 @@ try {
   await btn('Start workout').waitFor();
   assert.equal(await garmin.count(), 0);
   assert.equal(reads, 1);
+  await backdrop('evergreen');
   console.log('PASS opt-in Corner file, private read-only refresh, no background traffic and removal');
 
   await go('Start workout');
@@ -185,6 +247,28 @@ try {
   await pickerA.selectOption('');
   await page.waitForFunction(() => document.querySelector('.superset-picker select')?.value === '');
   await checkWidth();
+  // Migrate hashed images from older installations, including an
+  // optionally restored wallpaper that was never tapped in this install.
+  const legacy = await browser.newContext();
+  // Keep the seeding tab alive. WebKit can discard an ephemeral cache
+  // when the last page navigates before a service worker takes over.
+  const seed = await legacy.newPage();
+  await seed.goto(origin + '/version.json');
+  const dusk = cached.photos.find(url => url.includes('/dusk-'));
+  await seed.evaluate(async url => (await caches.open('jnt2-app-legacy')).add(url), dusk);
+  const count = photoReads.length;
+  const upgrade = await legacy.newPage();
+  await upgrade.goto(origin);
+  await upgrade.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await upgrade.waitForFunction(() => !!navigator.serviceWorker.controller);
+  assert.equal(await upgrade.evaluate(() => caches.has('jnt2-app-legacy')), false);
+  await upgrade.locator('input[accept*="json"]').setInputFiles(file({
+    app: BACKUP_APP, version: SCHEMA_VERSION, profiles: [{ ...owner, wallpaper: 'dusk' }], sessions, runs: [], activeSessions: [], timestamp: 1000,
+  }));
+  await upgrade.waitForFunction(() => document.documentElement.dataset.wallpaperReady === 'dusk');
+  assert.equal(photoReads.length, count);
+  await legacy.close();
+  console.log('PASS restored profile reuses cached photo from prior offline installation');
   assert.deepEqual(errors, []);
   assert.deepEqual(forbidden, []);
   console.log('PASS superset next preview, committed alternation, reload, unpair and offline logging');

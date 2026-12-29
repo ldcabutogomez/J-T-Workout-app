@@ -1,3 +1,4 @@
+import { callPush } from './push';
 import { cleanPartnerPlan, type PartnerPlan } from '../engine/partnerPlan';
 import { makeAvatarThumb } from '../lib/avatar';
 import type { UserProfile } from '../types';
@@ -142,9 +143,9 @@ export function getDeviceId(): string {
 }
 
 export const loadPairing = () => ({ code: read(KEYS.code), profileId: read(KEYS.me) });
-export const savePairing = (code: string, profileId: string) => { write(KEYS.plan, null); write(KEYS.code, code); write(KEYS.me, profileId); };
+export const savePairing = (code: string, profileId: string) => { write(KEYS.plan, null); write('jnt2_train_together', null); write(KEYS.code, code); write(KEYS.me, profileId); };
 export const saveSyncProfile = (profileId: string) => {
-  if (read(KEYS.me) !== profileId) write(KEYS.plan, null);
+  if (read(KEYS.me) !== profileId) { write(KEYS.plan, null); write('jnt2_train_together', null); }
   write(KEYS.me, profileId);
 };
 export const clearPairing = () => {
@@ -152,6 +153,7 @@ export const clearPairing = () => {
   write(KEYS.code, null);
   write(KEYS.me, null);
   write('jnt2_workout_alerts', null);
+  write('jnt2_train_together', null);
   write('jnt2_push_settings', null);
 };
 
@@ -164,12 +166,58 @@ export function readPartnerPlan(code: string, profileId: string): PartnerPlan | 
   } catch { /* No opt-in on missing or malformed data. */ }
 }
 
-export function storePartnerPlan(code: string, profileId: string, plan: PartnerPlan | undefined): boolean {
+type PlanNotice = { kind: 'invite' | 'counter' | 'accept' | 'cancel' | 'decline'; eventId: string; expires: number };
+
+function pendingPlan(code: string, profileId: string): PlanNotice | undefined {
+  if (!readPartnerPlan(code, profileId)) return;
+  try {
+    const notice = JSON.parse(read(KEYS.plan) ?? 'null')?.notice;
+    if (notice?.expires > Date.now() && /^plan-[0-9a-f]{24}$/.test(notice.eventId)) return notice;
+  } catch { /* No pending alert. */ }
+}
+
+// Persist the latest change atomically with the plan. Editing a cheer must not
+// lose an unsent invitation. Replacing a time while offline supersedes it.
+function planChange(code: string, profileId: string, next: PartnerPlan, other?: PartnerPlan): PlanNotice | undefined {
+  const before = readPartnerPlan(code, profileId);
+  if (before?.proposedAt === next.proposedAt && before?.declinedAt === next.declinedAt) return pendingPlan(code, profileId);
+  const now = Date.now();
+  const at = next.proposedAt || next.declinedAt || before?.proposedAt;
+  if (!at || at <= now) return;
+  const kind = next.proposedAt
+    ? next.proposedAt === other?.proposedAt ? 'accept'
+      : (other?.proposedAt ?? 0) > now || (before?.proposedAt ?? 0) > now ? 'counter' : 'invite'
+    : next.declinedAt && next.declinedAt !== before?.proposedAt ? 'decline' : 'cancel';
+  const eventId = 'plan-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  return { kind, eventId, expires: Math.min(now + 3_600_000, at) };
+}
+
+const sending = new Set<string>();
+export async function sendPlanNotice(config: CloudConfig, code: string, profileId: string, device: string,
+  published: PartnerPlan | undefined, fetchImpl: typeof fetch = fetch) {
+  const notice = pendingPlan(code, profileId);
+  const current = readPartnerPlan(code, profileId);
+  if (!notice || !published || !current || current.proposedAt !== published.proposedAt ||
+      current.declinedAt !== published.declinedAt || sending.has(notice.eventId)) return;
+  sending.add(notice.eventId);
+  try {
+    const result = await callPush(config, { action: 'notify', code, device, kind: notice.kind, eventId: notice.eventId }, fetchImpl);
+    if (!['accepted', 'duplicate', 'disabled', 'limited', 'missing', 'expired'].includes(result.status ?? '')) return;
+    const stored = JSON.parse(read(KEYS.plan) ?? 'null');
+    if (stored?.notice?.eventId === notice.eventId) {
+      delete stored.notice;
+      write(KEYS.plan, JSON.stringify(stored));
+    }
+  } catch { /* Same event id retries after the next successful snapshot. */ }
+  finally { sending.delete(notice.eventId); }
+}
+
+export function storePartnerPlan(code: string, profileId: string, plan: PartnerPlan | undefined, other?: PartnerPlan): boolean {
   if (!code || !profileId || read(KEYS.me) !== profileId || read(KEYS.code) !== code) return false;
   const clean = cleanPartnerPlan(plan);
   if (plan && (!clean || (plan.encouragement && !clean.encouragement)
     || plan.proposedAt !== clean.proposedAt || plan.declinedAt !== clean.declinedAt)) return false;
-  const encoded = clean ? JSON.stringify({ granted: true, code, profileId, plan: clean }) : null;
+  const encoded = clean ? JSON.stringify({ granted: true, code, profileId, plan: clean, notice: planChange(code, profileId, clean, other) }) : null;
   try {
     if (encoded === null) localStorage.removeItem(KEYS.plan);
     else localStorage.setItem(KEYS.plan, encoded);

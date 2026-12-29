@@ -1,0 +1,30 @@
+.settings-title, .settings-title > div, .settings-section > h2 > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-title { flex-wrap: wrap; justify-content: space-between; }
+.settings-title > div { gap: 0; }
+.settings-title button {
+  min-height: 44px;
+  padding-inline: 8px;
+  font-size: .81rem;
+  font-weight: 600;
+  color: var(--color-accent-ink);
+}
+.settings-title button:hover { text-decoration: underline; }
+.preferences .coast-stack > section.settings-section { padding-block: 6px; scroll-margin-top: 16px; }
+.settings-section > h2 > button {
+  width: 100%;
+  min-height: 48px;
+  text-align: left;
+  letter-spacing: inherit;
+}
+.settings-section > h2 > button:hover { color: var(--color-accent-ink); }
+.settings-section > div:not([hidden]) { padding-block: 6px 12px; }
+.settings-section > h2 svg { flex-shrink: 0; color: var(--color-accent-ink); }
+.settings-chevron { margin-left: auto; }
+[aria-expanded="true"] > .settings-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-chevron { transition: transform .18s ease; }
+}

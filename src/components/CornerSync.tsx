@@ -1,3 +1,4 @@
+import { SettingsSection } from './SettingsSections';
 import { useEffect, useState, useRef } from 'react';
 import type { WorkoutSession, RunSession, UserProfile } from '../types';
 import { dbService } from '../storage/db';
@@ -172,8 +173,7 @@ function CornerPanel({
     }
   }
   return (
-    <section className="card space-y-3">
-      <h2>Corner</h2>
+    <SettingsSection id="corner" title="Corner">
       <p className="text-sm text-ink-2">
         Automatically send {profile.name}’s past and future lifts, completed sets in partial workouts and runs to your
         private dashboard. Notes, drafts and other lifters stay here.
@@ -295,6 +295,6 @@ function CornerPanel({
           {error}
         </p>
       )}
-    </section>
+    </SettingsSection>
   );
 }

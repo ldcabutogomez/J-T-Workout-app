@@ -1,9 +1,7 @@
-:root[data-wallpaper="alpine"] #root::before, [data-scene="alpine"] { --scene: url(./assets/alpine.webp); }
-:root[data-wallpaper="evergreen"] #root::before, [data-scene="evergreen"] { --scene: url(./assets/evergreen.webp); }
-:root[data-wallpaper="pacific"] #root::before, [data-scene="pacific"] { --scene: url(./assets/pacific.webp); }
-:root[data-wallpaper="dusk"] #root::before, [data-scene="dusk"] { --scene: url(./assets/dusk.webp); }
+@import './wallpaper-previews.css';
+
+:root[data-wallpaper-ready] #root::before { --scene: var(--downloaded-wallpaper); background-position: center; }
 :root[data-wallpaper="minimal"] #root::before { background: var(--color-paper); }
-:root[data-wallpaper]:not([data-wallpaper="shore"]) #root::before { background-position: center; }
 [data-scene="shore"] { --scene: url(./assets/coast-phone.webp); }
 [data-scene="minimal"] { --scene: none; }
 .wallpaper-choices { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }

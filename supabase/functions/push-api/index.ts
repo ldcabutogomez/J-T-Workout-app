@@ -2,10 +2,10 @@
 // Deployed with --no-verify-jwt: the secret pairing code is the credential, exactly like the sync functions.
 import { CODE_PATTERN, cleanText, corsHeaders, db, hashCode, isPushEndpoint, json, sendRaw, type SubscriptionRow } from '../_shared/push.ts';
 
-import { deliver, type Alert, type Kind } from './delivery.ts';
+import { deliver, validEvent, type Alert, type Kind } from './delivery.ts';
 
-const KINDS: Kind[] = ['trained', 'pr', 'badge', 'taunt'];
-const PREF_KEYS = ['partner', 'shoutouts', 'taunts', 'reminder', 'streak', 'nudge'];
+const KINDS: Kind[] = ['trained', 'pr', 'badge', 'taunt', 'invite', 'counter', 'accept', 'cancel', 'decline'];
+const PREF_KEYS = ['partner', 'plans', 'shoutouts', 'taunts', 'reminder', 'streak', 'nudge'];
 
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 function isTimeZone(v: unknown): v is string {
@@ -17,6 +17,7 @@ function cleanPrefs(raw: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   for (const key of PREF_KEYS) out[key] = source[key] !== false;
+  if (source.plans === undefined) out.plans = out.partner;
   return out;
 }
 
@@ -89,7 +90,7 @@ Deno.serve(async (request) => {
     const kind = body.kind as Kind;
     if (!KINDS.includes(kind)) return json({ error: 'bad kind' }, 400);
     const eventId = body.eventId;
-    if (eventId !== undefined && (kind === 'taunt' || typeof eventId !== 'string' || !/^workout-[a-z0-9]{6,24}$/.test(eventId))) {
+    if (!validEvent(kind, eventId)) {
       return json({ error: 'bad event' }, 400);
     }
     const { data: rows, error } = await client.from('partner_snapshots').select('device_id,snapshot').eq('code_hash', codeHash);

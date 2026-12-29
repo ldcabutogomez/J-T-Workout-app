@@ -58,7 +58,7 @@ async function call(config: CloudConfig, session: AuthSession, path: string, ini
 export async function upsertMember(config: CloudConfig, session: AuthSession, name: string, gender: Gender | undefined, snapshot: PartnerSnapshot, fetchImpl: typeof fetch = fetch): Promise<void> {
   await call(config, session, 'community_members?on_conflict=user_id', {
     method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({ user_id: session.userId, display_name: name.trim().slice(0, 40) || 'Lifter', gender: gender ?? null, snapshot: { ...snapshot, pair: undefined, avatar: undefined, workout: undefined, today: undefined, weekCodes: undefined, rolloverIndex: undefined }, updated_at: new Date().toISOString() }),
+    body: JSON.stringify({ user_id: session.userId, display_name: name.trim().slice(0, 40) || 'Lifter', gender: gender ?? null, snapshot: { ...snapshot, progress: undefined, pair: undefined, avatar: undefined, workout: undefined, today: undefined, weekCodes: undefined, rolloverIndex: undefined }, updated_at: new Date().toISOString() }),
   }, fetchImpl);
 }
 
@@ -84,7 +84,7 @@ export async function pullMembers(config: CloudConfig, session: AuthSession, fet
   for (const row of rows as Array<{ user_id?: unknown; display_name?: unknown; snapshot?: unknown }>) {
     if (typeof row.user_id !== 'string' || row.user_id === session.userId) continue;
     const parsed = parseSnapshot(row.snapshot);
-    if (parsed) delete parsed.pair;
+    if (parsed) { delete parsed.pair; delete parsed.progress; }
     if (parsed) out.push({ ...parsed, sourceDeviceId: parsed.deviceId, deviceId: `u:${row.user_id}`, name: typeof row.display_name === 'string' ? row.display_name : parsed.name });
   }
   return out;

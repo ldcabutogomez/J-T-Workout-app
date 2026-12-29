@@ -106,7 +106,7 @@ test('a snapshot from an older phone, with none of the new fields, still parses'
 });
 
 test('a partner\'s picture and status reach the board', () => {
-  const partner = snapshotFromHistory(lifter({ id: 'partner-2', name: 'Luis', avatar: { thumb: THUMB, color: 'cobalt' } }), [], NOW, 'phone-2', { activeSession: activeWorkout(9) });
+  const partner = snapshotFromHistory(lifter({ id: 'partner-2', name: 'Luis', avatar: { thumb: THUMB, color: 'cobalt' } }), [], NOW, 'phone-2', { activeSession: { ...activeWorkout(9), profileId: 'partner-2' } });
   const mine = lifter({ id: 'mine', name: 'Me', avatar: undefined });
   const board = composeBoard({ profiles: [mine], historyByProfile: { mine: [] }, pairedProfileId: 'mine', remote: [partner], now: NOW });
   const theirs = board.ranked.find((s) => s.profileId === 'remote:phone-2')!;

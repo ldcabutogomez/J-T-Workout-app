@@ -4,6 +4,7 @@ import type { CloudConfig } from './cloud';
 export interface PushPrefs {
   /** Your partner finished a workout. */
   partner: boolean;
+  plans: boolean;
   /** Your partner hit a PR or unlocked a badge. */
   shoutouts: boolean;
   taunts: boolean;
@@ -24,7 +25,7 @@ export interface PushSettings {
 export const DEFAULT_PUSH_SETTINGS: PushSettings = {
   enabled: false,
   reminderTime: '17:30',
-  prefs: { partner: true, shoutouts: true, taunts: true, reminder: true, streak: true, nudge: true },
+  prefs: { partner: true, plans: true, shoutouts: true, taunts: true, reminder: true, streak: true, nudge: true },
 };
 
 const SETTINGS_KEY = 'jnt2_push_settings';
@@ -36,7 +37,7 @@ export function loadPushSettings(): PushSettings {
     return {
       enabled: raw.enabled === true,
       reminderTime: typeof raw.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.reminderTime) ? raw.reminderTime : DEFAULT_PUSH_SETTINGS.reminderTime,
-      prefs: { ...DEFAULT_PUSH_SETTINGS.prefs, ...(raw.prefs ?? {}) },
+      prefs: { ...DEFAULT_PUSH_SETTINGS.prefs, plans: raw.prefs?.partner !== false, ...(raw.prefs ?? {}) },
     };
   } catch {
     return DEFAULT_PUSH_SETTINGS;

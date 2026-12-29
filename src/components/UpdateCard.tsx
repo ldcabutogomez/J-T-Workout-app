@@ -1,3 +1,4 @@
+import { SettingsSection } from './SettingsSections';
 import { useEffect, useRef, useState } from 'react';
 import { FileCheck2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { dbService } from '../storage/db';
@@ -138,8 +139,7 @@ export function UpdateCard(props: StatusProps) {
     : failed ? 'Save interrupted' : 'Validated' + usageText;
   const changes = failed ? 'Save interrupted' : saving ? 'Saving…' : pending ? 'Unlogged set input' : 'None';
   return (
-    <section className="card space-y-3" aria-label="System status">
-      <h2 className="flex items-center gap-2"><ShieldCheck size={19} aria-hidden className="text-accent-ink" />System status</h2>
+    <SettingsSection id="system-status" title="System status" icon={<ShieldCheck size={19} aria-hidden />}>
       <dl className="divide-y divide-line">
         <StatusRow label="Installed build" value={installedBuild} />
         <StatusRow label={update.result === 'failed' && update.latest ? 'Last seen online' : 'Latest available'} value={update.latest ?? 'Unknown'} />
@@ -169,6 +169,6 @@ export function UpdateCard(props: StatusProps) {
         <p className="text-xs text-warn">Stay online until the app files are cached. Finish any active workout before reopening or updating.</p>
       )}
       <BackupVerification key={backupAt} backupAt={backupAt} saving={saving} />
-    </section>
+    </SettingsSection>
   );
 }

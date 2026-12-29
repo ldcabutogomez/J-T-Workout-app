@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import type { ProfileSchedule, UserProfile, WorkoutSession } from '../types';
-import { fromDateKey, mondayOf, weekAgenda, type AgendaStatus, type DateKey } from '../engine/schedule';
+import { fromDateKey, mondayOf, weekAgenda, type AgendaItem, type AgendaStatus, type DateKey } from '../engine/schedule';
+import { weeklyCompletion } from '../engine/recap';
+import './recap.css';
 
 const statusLabels: Record<AgendaStatus, string> = {
   completed: 'Done', partial: 'Partial', skipped: 'Skipped', missed: 'Missed', today: 'Planned', upcoming: 'Planned',
@@ -9,6 +11,35 @@ const statusLabels: Record<AgendaStatus, string> = {
 
 function shortDate(date: DateKey) {
   return fromDateKey(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function WeeklyRing({ slots, summary }: { slots: AgendaItem[]; summary: string }) {
+  const { regular, regularDone, rollovers, rolloversDone } = weeklyCompletion(slots);
+  const done = regularDone + rolloversDone;
+  const angle = 360 / slots.length;
+  const gap = slots.length === 1 ? 0 : Math.min(14, angle * .25);
+  const label = `${done} of ${slots.length} workouts complete. ${regularDone} of ${regular} regular`
+    + (rollovers ? `, ${rolloversDone} of ${rollovers} rollover` : '');
+  return (
+    <div className="week-completion">
+      <div className="week-ring" role="img" aria-label={label}>
+        <svg viewBox="0 0 100 100" aria-hidden>
+          {slots.map((item, index) => (
+            <circle key={item.key} cx="50" cy="50" r="44" fill="none" pathLength="360"
+              stroke={item.rollover ? 'var(--color-gold)' : 'var(--color-accent)'}
+              strokeOpacity={item.status === 'completed' ? 1 : .25} strokeWidth="8"
+              strokeLinecap={gap < 14 ? 'butt' : 'round'}
+              strokeDasharray={`${angle - gap} 360`} transform={`rotate(${index * angle + gap / 2 - 90} 50 50)`} />
+          ))}
+        </svg>
+        <span aria-hidden><b>{done}/{slots.length}</b> done</span>
+      </div>
+      <div className="week-tally">
+        <strong>{regular} regular{rollovers > 0 && <span> + {rollovers} rollover{rollovers === 1 ? '' : 's'}</span>}</strong>
+        <small>{summary}</small>
+      </div>
+    </div>
+  );
 }
 
 /** One button opens the training calendar. Keep every slot visible on doubled-up days. */
@@ -30,6 +61,7 @@ export function WeekStrip({ schedule, profile, history, today, onOpen }: { sched
           Calendar <ArrowUpRight />
         </button>
       </div>
+      {slots.length > 0 && <WeeklyRing slots={slots} summary={summary.join(' · ')} />}
       <div className="today-dates" id="today-schedule-summary">
         {days.map(day => (
           <span key={day.date} className="today-date" aria-current={day.isToday ? 'date' : undefined}>
@@ -45,7 +77,7 @@ export function WeekStrip({ schedule, profile, history, today, onOpen }: { sched
           </span>
         ))}
       </div>
-      <small>{summary.length ? summary.join(' · ') : 'No program workouts this week.'}</small>
+      {!slots.length && <small>No program workouts this week.</small>}
     </section>
   );
 }

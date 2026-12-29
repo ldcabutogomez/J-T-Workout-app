@@ -63,14 +63,18 @@ import { useCommunity } from './sync/useCommunity';
 import type { PublishItem } from './sync/community';
 import { runActivity, workoutActivity } from './engine/activity';
 import { composeBoard, snapshotFromHistory, weekKey, type PartnerSnapshot } from './engine/leaderboard';
-import { fmtCount, meetsGoal, sessionCredit, validCompleted, weekStart } from './engine/sessionValidity';
+import { completedSetCount, plannedSetCount, meetsGoal, sessionCredit, validCompleted, weekStart } from './engine/sessionValidity';
 import { realignCalendar, rollMissed, rollOne } from './engine/rollover';
 import { dayLabel, markRollover, defaultSchedule, doneSlots, fromDateKey, missedCount, mondayOf, moveWorkout, nextWorkout, positionAfter, slotDate, todayKey, weekAgenda, weeksBehind, withTrainingDays, type NextWorkout, type Slot } from './engine/schedule';
 import { TrainingCalendar } from './components/TrainingCalendar';
 import { WeekStrip } from './components/WeekStrip';
 import { MoveSheet } from './components/MoveSheet';
-import { fitPartnerPhoto, readPartnerPlan, clearPairing, describeKey, generatePairCode, getDeviceId, loadPairing, normalizePairCode, pullSnapshots, pushSnapshot, readCloudConfig, savePairing, saveSyncProfile, testConnection } from './sync/cloud';
+import { sendPlanNotice, fitPartnerPhoto, readPartnerPlan, clearPairing, describeKey, generatePairCode, getDeviceId, loadPairing, normalizePairCode, pullSnapshots, pushSnapshot, readCloudConfig, savePairing, saveSyncProfile, testConnection } from './sync/cloud';
 import { clearPendingLoads, clearPendingSetEdits, clearAllPendingSetEdits, hasPendingSetEdits } from './lib/pendingSetEdits';
+import { useWallpaper } from './lib/useWallpaper';
+import { recapProgression } from './engine/recap';
+import { revealSetting } from './components/SettingsSections';
+import { TrainTogether, useRotation } from './components/LivePartner';
 import { TodayTab } from './components/TodayTab';
 import { ProgramTab } from './components/ProgramTab';
 import { ProgressTab } from './components/ProgressTab';
@@ -164,6 +168,8 @@ export default function App() {
     [profiles, lock],
   );
 
+  useWallpaper(profile?.wallpaper);
+  const [controlTarget, setControlTarget] = useState<HTMLDivElement | null>(null);
   const cornerPanel = useCorner(profile, history, runs, historyReady);
 
   const showBanner = (text: string, error = false) => {
@@ -303,8 +309,12 @@ export default function App() {
   const pairingCode = pairing.profileId && pairing.profileId !== meId ? null : pairing.code;
   const paired = Boolean(cloudConfig && pairingCode && meId);
   const partnerPush = usePartnerPush(cloudConfig, pairingCode, deviceId, profile);
-  const latest = useRef({ profiles, code: pairingCode, meId });
-  latest.current = { profiles, code: pairingCode, meId };
+  const canAlternate = paired && profile?.shareLive !== false;
+  const rotation = useRotation(activeSession, canAlternate);
+  const live = { profiles, code: pairingCode, meId, slot: restSlotId, joinedAt: rotation.joinedAt, sessionId: activeSession?.sessionId };
+  const latest = useRef(live);
+  latest.current = live;
+  const pullSequence = useRef(0);
 
   /** Pushes this phone's stats-only snapshot, then pulls the partner's. Safe to call any time; failures just show a status. */
   const syncNow = async () => {
@@ -318,15 +328,18 @@ export default function App() {
       const myHistory = await dbService.getSessionHistory(mine.id, false);
       if (latest.current.code !== code || latest.current.meId !== mine.id) return;
       const now = Date.now();
+      const focus = latest.current.sessionId === workout.committed.current?.sessionId ? latest.current : undefined;
       const snapshot = await fitPartnerPhoto(snapshotFromHistory(mine, myHistory, now, deviceId, {
-        activeSession: workout.committed.current, pair: readPartnerPlan(code, mine.id),
+        activeSession: workout.committed.current, slot: focus?.slot, joinedAt: focus?.joinedAt, pair: readPartnerPlan(code, mine.id),
       }), mine);
       if (latest.current.code !== code || latest.current.meId !== mine.id ||
           latest.current.profiles.find(p => p.id === mine.id) !== mine) return;
       await pushSnapshot(cloudConfig, code, snapshot);
       if (latest.current.code !== code || latest.current.meId !== mine.id) return;
+      void sendPlanNotice(cloudConfig, code, mine.id, deviceId, snapshot.pair);
       const lastPushed = { volumeLb: snapshot.volumeLb, sessions: snapshot.sessionsCompleted, partial: snapshot.partialSessions ?? 0, weekCount: snapshot.weekly[weekKey(weekStart(now))] ?? 0 };
       setSyncStatus((prev) => ({ ...prev, lastPushAt: now, lastPushed }));
+      pullSequence.current++;
       const all = await pullSnapshots(cloudConfig, code);
       if (latest.current.code !== code || latest.current.meId !== mine.id) return;
       const others = all.filter((item) => item.deviceId !== deviceId);
@@ -352,9 +365,11 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [paired, pairing.code, meId, history, profiles]);
 
-  // Tell your partner when a workout starts or ends, and as it progresses, at most once every 20 seconds.
-  const liveKey = activeSession && !paused && !activeSession.isEditingCompleted
-    ? `${activeSession.sessionId}:${activeSession.exercises.flatMap((exercise) => exercise.sets).filter((set) => set.completed).length}`
+  // Only committed changes trigger handoffs. Coalesce nearby set and focus changes.
+  const publishing = canAlternate && activeSession && !activeSession.isEditingCompleted && !activeSession.isDemo;
+  const liveKey = publishing
+    ? JSON.stringify([activeSession.sessionId, paused, restSlotId, rotation.joinedAt,
+      activeSession.exercises.map(row => [row.exerciseName, row.sets.length, row.sets.filter(set => set.completed).length])])
     : 'idle';
   const lastLive = useRef({ key: liveKey, at: 0 });
   useEffect(() => {
@@ -362,7 +377,7 @@ export default function App() {
     const previous = lastLive.current;
     if (previous.key === liveKey) return;
     const edge = previous.key === 'idle' || liveKey === 'idle';
-    const wait = edge ? 1500 : Math.max(5000, 20_000 - (Date.now() - previous.at));
+    const wait = edge ? 800 : Math.max(350, 1000 - (Date.now() - previous.at));
     const timer = window.setTimeout(() => {
       lastLive.current = { key: liveKey, at: Date.now() };
       void syncNow();
@@ -376,13 +391,38 @@ export default function App() {
     const refresh = () => { if (document.visibilityState === 'visible') void syncNow(); };
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('online', refresh);
-    const timer = tab === 'together' ? window.setInterval(refresh, 60_000) : undefined;
+    const delay = publishing ? 30_000 : tab === 'together' ? 60_000 : 0;
+    const timer = delay ? window.setInterval(() => {
+      if (navigator.onLine && !syncFailures.current) refresh();
+    }, delay) : undefined;
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('online', refresh);
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [paired, tab]);
+  }, [paired, tab, publishing]);
+
+  // Lightweight pulls keep the other phone up to date without resending history
+  // on every tick. Never replace the result of a newer sync or a different pair.
+  useEffect(() => {
+    if (!paired || !pairingCode || !cloudConfig || (tab !== 'together' && !rotation.joinedAt)) return;
+    let pulling = false;
+    const poll = async () => {
+      if (pulling || syncing.current || syncFailures.current || document.hidden || !navigator.onLine) return;
+      const sequence = ++pullSequence.current;
+      pulling = true;
+      try {
+        const rows = await pullSnapshots(cloudConfig, pairingCode);
+        if (sequence !== pullSequence.current || latest.current.code !== pairingCode || latest.current.meId !== meId) return;
+        setRemote(rows.filter(row => row.deviceId !== deviceId));
+      } catch {
+        if (sequence === pullSequence.current && !syncing.current) void syncNow();
+      } finally { pulling = false; }
+    };
+    void poll();
+    const timer = window.setInterval(poll, rotation.joinedAt ? 2500 : 6000);
+    return () => { window.clearInterval(timer); pullSequence.current++; };
+  }, [paired, pairingCode, meId, tab, rotation.joinedAt, cloudConfig, deviceId]);
 
   // Failed syncs recover without a manual button. Back off from 15 seconds to at most five minutes.
   useEffect(() => {
@@ -445,7 +485,7 @@ export default function App() {
   useWakeLock(Boolean(activeSession) && !paused && profile?.keepScreenOn !== false);
   const openNotifications = () => {
     setTab('settings');
-    window.setTimeout(() => document.getElementById('notifications')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+    window.setTimeout(() => revealSetting('notifications'), 150);
   };
 
   const battery = useMemo(() => (profile ? batteryDebuff(history, profile.weeklyGoalSessions ?? 4) : null), [history, profile?.weeklyGoalSessions]);
@@ -1076,13 +1116,14 @@ export default function App() {
           title: completed.workoutKind === 'custom' ? (completed.customName ?? 'Custom workout') : `Week ${completed.week} · ${dayLabel(completed)}`,
           message: completed.encouragementMessage ?? '',
           highlights,
+          progression: recapProgression(completed, history),
           streak,
           newBadges,
           unit: completed.settingsSnapshot.unit,
           tone: savedProfile.tone,
           celebrate,
           partialNote: completed.status === 'partial'
-            ? `Your ${highlights.setsCompleted} logged sets count toward your pounds lifted and PRs, and as ${fmtCount(sessionCredit(completed))} of a session toward your weekly goal.`
+            ? `Logged work counts toward volume and PRs. You earned ${completedSetCount(completed)}/${plannedSetCount(completed) || 1} of a session toward your weekly goal.`
             : undefined,
           celebration: pickPrimaryCelebration({
             celebrate,
@@ -1436,7 +1477,7 @@ export default function App() {
     <div className="coast-app" data-logging={Boolean(activeSession) && tab === 'today'}>
       {paused && activeSession && !workout.failure && <PausedWorkout session={activeSession} busy={workout.saving} onResume={() => void changePause(false)} />}
       {workout.failure && <DraftSaveError failure={workout.failure} current={activeSession} onReload={workout.reload} />}
-      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={paired} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
+      <AppPrompts updateReady={appUpdate.updateReady} onUpdate={appUpdate.apply} activeWorkout={Boolean(activeSession) || workout.saving} paired={paired} onOpenNotifications={openNotifications} backupDue={!backupNudgeHidden && backupDue(history, backupAt)} onBackupNow={() => { setBackupNudgeHidden(true); setTab('settings'); window.setTimeout(() => revealSetting('backups'), 150); }} onSnoozeBackup={() => { snoozeBackupNudge(); setBackupNudgeHidden(true); }} />
       <header className="coast-top">
         <nav aria-label="Primary navigation">
           <div className="coast-bar">
@@ -1468,7 +1509,7 @@ export default function App() {
               <button type="button" onClick={() => setTab('settings')} aria-current={tab === 'settings' ? 'page' : undefined} aria-label="Settings" title="Settings"><Settings aria-hidden="true" /></button>
             </div>
           </div>
-          <div className="coast-dock">
+          <div className="coast-dock" ref={setControlTarget}>
             <NavButton active={tab === 'today'} label="Today" icon={<SunMedium />} onClick={() => setTab('today')} />
             <NavButton active={tab === 'program'} label="Program" icon={<CalendarDays />} onClick={() => setTab('program')} />
             <NavButton active={tab === 'progress'} label="Progress" icon={<ChartNoAxesCombined />} onClick={() => setTab('progress')} />
@@ -1483,7 +1524,9 @@ export default function App() {
       <main key={tab} className="coast-main" data-page={tab}>
         {tab === 'today' && !activeSession && lastReceipt && lastReceipt.profileId === profile?.id &&
           <CompletionReceipt receipt={lastReceipt} delivery={delivery} onDismiss={() => setLastReceipt(null)} />}
-        {tab === 'today' && <TodayTab onSaveEquipment={saveEquipment} onPair={changePair} key={profile?.id}
+        {tab === 'today' && canAlternate && activeSession && <TrainTogether controls={controlTarget} session={activeSession} deviceId={deviceId}
+          partner={remote[0]} rotation={rotation} interrupted={syncStatus.state === 'error' || !navigator.onLine} />}
+        {tab === 'today' && <TodayTab controlTarget={controlTarget} onSaveEquipment={saveEquipment} onPair={changePair} key={profile?.id}
           saving={workout.saving} onViewChange={changeWorkoutView} restMountRef={setRestMount} onRestSlotChange={setRestSlotId}
           onOpenProgram={() => setTab('program')} onOpenProgress={() => setTab('progress')} extras={{ onCustomize: handleCustomize, onAdd: handleAddExtra, onAddSet: handleAddExtraSet, onRemoveSet: handleRemoveExtraSet, onRemove: handleRemoveExtra }} onExerciseNote={handleExerciseNote} onSessionNote={handleSessionNote} onStartNewCycle={() => setNewCycleOpen(true)} profile={profile} activeSession={activeSession} onStartWorkout={startWorkout} onLogSet={handleLogSet} onUndoSet={handleUndoSet} onBackoffDecision={handleBackoffDecision} onCompleteWorkout={finishWorkout} onDiscardActiveWorkout={discardActive} onPause={slotId => void changePause(true, slotId)} onReorderExercise={handleReorderExercise} onSkipSession={skipSession} onSwapExercise={handleSwapExercise} onSetVariationTm={handleSetVariationTm} onClearLoads={handleClearLoads} onToggleWarmup={handleToggleWarmup} next={nextSlot} missed={missed} onMoveNext={nextSlot ? () => setMoveSlot({ week: nextSlot.week, day: nextSlot.day }) : undefined} weekStrip={schedule ? <WeekStrip schedule={schedule} profile={profile ?? undefined} history={cycleHistory} today={today} onOpen={() => setTab('program')} /> : null} coach={coachMessage} onDismissCoach={dismissCoach} history={history} runs={runs} onLogRun={() => setRunLogOpen(true)} battery={battery?.active && battery.until !== null ? { until: battery.until, missedCount: battery.missedCount } : null} streak={profile ? computeStreak(history, profile.weeklyGoalSessions ?? 4) : undefined} />}
         {tab === 'program' && (

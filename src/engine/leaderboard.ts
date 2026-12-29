@@ -1,3 +1,4 @@
+import { freshProgress, liveProgress, parseProgress, type LiveProgress } from './livePartner';
 import { sharedPlan, parseSharedPlan, type SharedPlan, type PartnerPlan } from './partnerPlan';
 import type { AvatarColor, ColorTheme, UserProfile, WorkoutSession } from '../types';
 import { AVATAR_COLORS, AVATAR_THUMB_MAX_CHARS, isJpegDataUrl } from '../lib/avatar';
@@ -112,6 +113,8 @@ export const SNAPSHOT_VERSION = 1;
  * compliance and streak against its own clock instead of trusting values frozen when it was pushed.
  */
 export interface PartnerSnapshot {
+  /** Paired devices only. Separate from the legacy lifting indicator so paused lifters are never marked as lifting. */
+  progress?: LiveProgress;
   v: typeof SNAPSHOT_VERSION;
   /** Opt-in, pairing-only calendar and monthly totals. Never part of community snapshots. */
   pair?: SharedPlan;
@@ -185,7 +188,7 @@ export function snapshotFromHistory(
   history: WorkoutSession[],
   now: number,
   deviceId = 'local',
-  live?: { activeSession?: WorkoutSession | null; pair?: PartnerPlan },
+  live?: { activeSession?: WorkoutSession | null; pair?: PartnerPlan; slot?: string; joinedAt?: number },
 ): PartnerSnapshot {
   // Partial workouts count toward volume, PRs and session totals; the weekly numbers below weight them by sets finished.
   const counted = history.filter(countsTowardStats);
@@ -255,7 +258,12 @@ export function snapshotFromHistory(
     lastSessionAt: last,
     updatedAt: now,
   };
-  if (live && profile.shareLive !== false) Object.assign(snapshot, liveFields(profile, history, now, live.activeSession ?? null));
+  if (live && profile.shareLive !== false) {
+    const active = live.activeSession?.profileId === profile.id && !live.activeSession.isDemo ? live.activeSession : null;
+    Object.assign(snapshot, liveFields(profile, history, now, active));
+    const progress = liveProgress(active, profile.id, now, live.slot, live.joinedAt);
+    if (progress) snapshot.progress = progress;
+  }
   if (live?.pair) snapshot.pair = sharedPlan(profile, history, now, live.pair, derived);
   // Stay well under the server's cap: the thumbnail is the one big optional piece, so it goes first.
   const bytes = () => new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
@@ -432,6 +440,8 @@ const int = (value: unknown, min: number, max: number): number | null =>
  */
 function parseExtras(r: Record<string, unknown>): Partial<PartnerSnapshot> {
   const out: Partial<PartnerSnapshot> = {};
+  const progress = parseProgress(r.progress);
+  if (progress) out.progress = progress;
   const plan = parseSharedPlan(r.pair);
   if (plan) out.pair = plan;
   if (r.avatar && typeof r.avatar === 'object') {
@@ -544,7 +554,7 @@ export function statsFromSnapshot(snapshot: PartnerSnapshot, now: number): Partn
     syncedAt: snapshot.updatedAt,
     avatar: snapshot.avatar,
     theme: snapshot.theme,
-    workout: snapshot.workout,
+    workout: snapshot.progress && !freshProgress(snapshot.progress, now) ? undefined : snapshot.workout,
     today: snapshot.today,
     weekCodes: snapshot.weekCodes,
     rolloverIndex: snapshot.rolloverIndex,

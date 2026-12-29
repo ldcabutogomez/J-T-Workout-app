@@ -12,6 +12,8 @@ import { Confetti } from './Confetti';
 import { ProgressRing } from './ProgressRing';
 import { fmtCount } from '../engine/sessionValidity';
 import type { LevelInfo } from '../engine/xp';
+import type { RecapProgression } from '../engine/recap';
+import './recap.css';
 import { clampWrap, WRAP_MAX, workoutActivity } from '../engine/activity';
 
 type ActivityPost = NonNullable<ReturnType<typeof workoutActivity>>;
@@ -23,6 +25,7 @@ export interface WorkoutSummaryData {
   title: string;
   message: string;
   highlights: WorkoutHighlights;
+  progression?: RecapProgression;
   streak: StreakInfo;
   newBadges: BadgeDefinition[];
   unit: WeightUnit;
@@ -129,8 +132,10 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
   const results = highlights.results;
   const improvements = results.filter((r) => r.kind === 'all_time_pr' || r.kind === 'previous_improvement');
   const quiet = results.filter((r) => r.kind === 'matched_best' || r.kind === 'benchmark');
-  const hasAllTimePr = countResults(results, 'all_time_pr') > 0;
+  const records = countResults(results, 'all_time_pr');
+  const hasAllTimePr = records > 0;
   const headline = summaryHeadline(results, celebrate);
+  const remaining = fmtCount(Math.max(0, streak.weeklyGoal - streak.weeklyCount));
   const bigMoment = hasAllTimePr || celebration === 'cycle';
 
   // One feedback sequence per completion; the ref also blocks re-render and StrictMode replays.
@@ -149,19 +154,34 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
     <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-50 overflow-y-auto bg-paper animate-fade-in" role="dialog" aria-modal="true" aria-label="Workout summary">
       {confettiCount > 0 && <Confetti count={confettiCount} />}
       <div className="mx-auto flex min-h-full w-full max-w-xl flex-col gap-4 p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))]">
-        <header className="animate-slide-up pt-8 text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-accent text-on-accent" aria-hidden><HeaderIcon className="h-8 w-8" /></div>
-          <h1 className="mt-3 text-3xl font-black text-ink">{headline}</h1>
-          <p className="mt-1 text-xs font-mono uppercase tracking-wider text-accent-ink">{data.title}</p>
-          {data.partialNote && <p className="mx-auto mt-3 max-w-sm text-sm text-ink-2">{data.partialNote}</p>}
-          {data.message && tone !== 'off' && !data.partialNote && <p className="mx-auto mt-3 max-w-sm text-sm text-ink-2">{data.message}</p>}
+        <header className="workout-recap animate-slide-up">
+          <div className="recap-heading">
+            <span className="recap-emblem" data-record={hasAllTimePr} aria-hidden><HeaderIcon /></span>
+            <div>
+              <p>{data.title}</p>
+              <h1>{headline}</h1>
+            </div>
+          </div>
+          <div className="recap-volume">
+            <div>
+              <p>Total volume</p>
+              <strong>{volume.toLocaleString()} <span>{unit}</span></strong>
+            </div>
+            {data.progression && <VolumeChart volumes={data.progression.volumes} unit={unit} />}
+          </div>
+          {data.progression
+            ? <VolumeDelta progression={data.progression} unit={unit} />
+            : <p className="recap-comparison">{data.partialNote
+              ? 'Volume from logged sets only.'
+              : 'Compare volume next time you complete this exercise lineup.'}</p>}
+          <dl className="recap-metrics">
+            <div><dt>PRs</dt><dd className={hasAllTimePr ? 'text-gold-ink' : ''}>{records}</dd></div>
+            <div><dt>Sets</dt><dd>{sets}</dd></div>
+            <div><dt>Active time</dt><dd>{formatDuration(highlights.durationMs)}</dd></div>
+          </dl>
+          {data.partialNote && <p className="recap-note">{data.partialNote}</p>}
+          {data.message && tone !== 'off' && !data.partialNote && <p className="recap-note">{data.message}</p>}
         </header>
-
-        <section className="animate-slide-up grid grid-cols-3 gap-2" style={{ animationDelay: '0.1s' }}>
-          <Stat label={`Volume (${unit})`} value={volume.toLocaleString()} />
-          <Stat label="Sets" value={String(sets)} />
-          <Stat label="Active time" value={formatDuration(highlights.durationMs)} />
-        </section>
 
         <CompletionReceipt receipt={data.receipt} shareOnDone={share} />
 
@@ -211,7 +231,7 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
             <p className="mt-0.5 text-xs text-muted">
               {streak.goalMet
                 ? 'You showed up all week. Enjoy the recovery.'
-                : `${fmtCount(streak.weeklyGoal - streak.weeklyCount)} more session${Math.abs(streak.weeklyGoal - streak.weeklyCount - 1) < 0.05 ? '' : 's'} to reach your goal`}
+                : `${remaining} more session${remaining === '1' ? '' : 's'} to reach your goal`}
             </p>
             {streak.streakWeeks > 0 && <p className="mt-1 text-xs"><StreakLabel weeks={streak.streakWeeks} /></p>}
           </div>
@@ -269,11 +289,26 @@ export function WorkoutSummary({ data, onDone }: { data: WorkoutSummaryData; onD
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function VolumeDelta({ progression, unit }: { progression: RecapProgression; unit: WeightUnit }) {
+  const { volumes, previousAt } = progression;
+  const delta = volumes[volumes.length - 1] - volumes[volumes.length - 2];
+  const date = new Date(previousAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   return (
-    <div className="rounded-2xl border border-line bg-surface p-3 text-center">
-      <strong className="block font-mono text-xl text-ink">{value}</strong>
-      <span className="text-xs uppercase tracking-wider text-muted">{label}</span>
+    <p className="recap-comparison">
+      <strong>{delta ? `${delta > 0 ? '+' : ''}${delta.toLocaleString()} ${unit}` : 'Same volume'}</strong>
+      {' vs. the same exercises on '}<time dateTime={new Date(previousAt).toISOString()}>{date}</time>
+    </p>
+  );
+}
+
+function VolumeChart({ volumes, unit }: { volumes: number[]; unit: WeightUnit }) {
+  const max = Math.max(1, ...volumes);
+  const label = `Last ${volumes.length} matching workouts, oldest to newest. Volume in ${unit}: ${volumes.join(', ')}`;
+  return (
+    <div className="recap-chart" role="img" aria-label={label}>
+      {volumes.map((value, index) => (
+        <span key={index} style={{ height: `${value / max * 100}%` }} />
+      ))}
     </div>
   );
 }

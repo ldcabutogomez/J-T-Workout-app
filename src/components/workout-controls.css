@@ -1,0 +1,106 @@
+/* Share the dock so jumps and keyboard scrolling account for both rows. */
+.coast-dock:has(.workout-controls) {
+  width: min(680px, calc(100% - 18px));
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.coast-dock .workout-controls {
+  order: -1;
+  flex: 0 0 100%;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr;
+  gap: 4px;
+}
+.coast-dock .workout-controls button, .workout-overview .workout-exercises button {
+  width: 100%;
+  min-height: 48px;
+  min-width: 0;
+  padding: 4px 1px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ink-2);
+  font-weight: 550;
+  font-size: .75rem;
+  line-height: 1.12;
+  background: var(--color-sunk);
+  border-radius: 14px;
+}
+.coast-dock .workout-controls button:hover { background: var(--soft); }
+.coast-dock .workout-controls button:disabled { opacity: .58; }
+.workout-controls button strong, .workout-overview .workout-exercises strong {
+  display: block;
+  color: var(--color-ink);
+  font: 650 1rem/1.1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.workout-controls .workout-exercises [role="img"] > svg { width: 22px; height: 22px; stroke-width: 3; }
+.workout-exercises [role="img"] div svg { width: 12px; height: 12px; stroke-width: 2.3; }
+.workout-controls svg, .workout-controls .focus-rest[data-running="true"] strong { color: var(--color-accent-ink); }
+.workout-controls .focus-clock { width: 24px; height: 24px; }
+.workout-controls .focus-clock svg { width: 14px; height: 14px; padding: 3px; }
+.workout-exercises { position: relative; min-width: 0; }
+.workout-exercises [role="progressbar"] {
+  position: absolute;
+  inset: auto 14% 2px;
+  height: 3px;
+  border-radius: 6px;
+  pointer-events: none;
+  background: var(--color-line);
+  overflow: hidden;
+}
+.workout-exercises [role="progressbar"] > div { height: 100%; background: var(--color-accent-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .workout-exercises [role="progressbar"] > div { transition: width .35s ease; }
+}
+.session-view .workout-overview {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 10px;
+  font-size: .8rem;
+  color: var(--color-muted);
+}
+.workout-overview > div:first-child { flex: 1 1 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.workout-overview .workout-estimate { text-align: right; }
+.workout-overview .workout-exercises { min-width: 108px; }
+.workout-volume strong { font: 650 1.25rem/1.2 var(--font-display); color: var(--color-accent-ink); }
+.coast-app:has(.workout-controls) { padding-bottom: calc(166px + env(safe-area-inset-bottom)); }
+.coast-app[data-logging="true"]:has(.workout-controls) .coast-banner { bottom: calc(144px + env(safe-area-inset-bottom)); }
+html:has(.workout-controls) { scroll-padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
+@media (max-width: 970px) {
+  .coast-dock:has(.workout-controls) { width: min(460px, calc(100% - 18px)); }
+  .coast-dock:has(.workout-controls) > button,
+  .coast-dock:has(.workout-controls) > .ios-tap > button { padding-block: 3px; min-height: 44px; }
+  .coast-dock .workout-controls { grid-template-columns: 1.14fr 1fr 1fr .92fr; gap: 3px; }
+  .coast-dock .workout-controls button { font-size: .69rem; gap: 3px; }
+  .coast-dock .workout-controls .workout-view { flex-direction: column; }
+  .coast-dock .workout-controls button strong { font-size: .92rem; }
+}
+@media (max-width: 450px) {
+  .coast-dock .workout-controls button > svg { width: 15px; height: 15px; }
+  .coast-dock .workout-controls .workout-view svg { width: 18px; height: 18px; }
+}
+@media (max-width: 360px) {
+  .coast-dock .workout-controls button { font-size: .62rem; gap: 1px; }
+  .coast-dock .workout-controls button strong { font-size: .83rem; }
+  .coast-dock .workout-controls button > svg { width: 13px; height: 13px; }
+  .workout-controls .focus-clock { width: 18px; height: 18px; }
+  .workout-controls .focus-clock svg { width: 10px; height: 10px; padding: 2px; }
+}
+@media (min-width: 760px) and (max-width: 970px) and (max-height: 500px) {
+  /* In landscape, leave room for the set form between the header and the dock. */
+  .coast-dock:has(.workout-controls) {
+    width: calc(100% - 18px - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
+    flex-wrap: nowrap;
+  }
+  .coast-dock .workout-controls { flex: 0 1 54%; }
+  .coast-app:has(.workout-controls) { padding-bottom: calc(98px + env(safe-area-inset-bottom)); }
+  .coast-app[data-logging="true"]:has(.workout-controls) .coast-banner { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  html:has(.workout-controls) { scroll-padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
+}

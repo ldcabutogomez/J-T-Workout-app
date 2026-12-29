@@ -17,12 +17,16 @@ function productionServiceWorker(): Plugin {
     apply: 'build' as const,
     generateBundle(_options: unknown, bundle: Record<string, unknown>) {
       const generated = Object.keys(bundle).filter((name) => name !== 'sw.js').map((name) => `./${name}`);
+      // Only the four full-resolution optional photos are deferred. Shore Acres,
+      // both of its crops and the tiny Settings previews stay in the install.
+      const optional = generated.filter(url => /^\.\/assets\/(alpine|dusk|evergreen|pacific)-[\w-]+\.webp$/.test(url));
+      const required = generated.filter(url => !optional.includes(url));
       // The first workout can start offline before the lifter ever opens the anatomy view.
       const publicFiles = [
         'manifest.webmanifest', 'wallpaper-credits.txt', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
         'anatomy/female-front.png', 'anatomy/female-back.png', 'anatomy/male-front.png', 'anatomy/male-back.png',
       ];
-      const assets = [...new Set(['./', './index.html', ...publicFiles.map(name => './' + name), ...generated])];
+      const assets = [...new Set(['./', './index.html', ...publicFiles.map(name => './' + name), ...required])];
       const publicFingerprint = publicFiles.map(name => readFileSync(path.resolve(rootDir, 'public', name)));
       const bundleFingerprint = Object.values(bundle).map((item) => {
         const output = item as { code?: string; source?: string | Uint8Array };
@@ -37,11 +41,37 @@ function productionServiceWorker(): Plugin {
       const source = `const CACHE_PREFIX = 'jnt2-app-';
 const CACHE_NAME = CACHE_PREFIX + '${version}';
 const PRECACHE = ${JSON.stringify(assets)};
+const OPTIONAL_WALLPAPERS = ${JSON.stringify(optional)};
+
+// Older installations cached all wallpapers in the shell. Reuse any
+// matching copies before retiring that shell. Never fetch them on install.
+async function retainWallpapers(oldShells) {
+  if (!oldShells.length) return;
+  const photos = await caches.open('jnt2-wallpapers-v1');
+  const urls = OPTIONAL_WALLPAPERS.map(path => new URL(path, self.registration.scope).href);
+  for (const entry of await photos.keys()) {
+    if (entry.url.startsWith(self.registration.scope) && !urls.includes(entry.url)) await photos.delete(entry);
+  }
+  for (const url of urls) {
+    if (await photos.match(url, { ignoreVary: true })) continue;
+    for (const cacheName of oldShells) {
+      const shell = await caches.open(cacheName);
+      const saved = await shell.match(url, { ignoreVary: true });
+      if (saved && saved.ok) { await photos.put(url, saved); break; }
+    }
+  }
+}
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(PRECACHE)));
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil((async () => {
+    const oldShells = (await caches.keys()).filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME);
+    // Optional cache failures must not block the workout app update.
+    try { await retainWallpapers(oldShells); } catch {}
+    await Promise.all(oldShells.map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();

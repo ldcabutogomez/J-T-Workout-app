@@ -6,7 +6,7 @@ import { preview } from 'vite';
 
 register();
 const { profile } = await import('./helpers.ts');
-const server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } });
+const server = await preview({ configFile: false, build: { outDir: process.env.JNT2_TEST_DIST || 'dist' }, preview: { host: '127.0.0.1', port: 0 } });
 const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
 let browser;
 try {
@@ -50,6 +50,7 @@ try {
   await page.waitForFunction(() => navigator.serviceWorker.controller != null);
   await button('Settings').click();
   await card.getByText('All app files cached').waitFor();
+  assert.equal(await page.evaluate(() => caches.has('jnt2-wallpapers-v1')), false, 'Offline readiness is independent of optional photos');
   await card.getByText(/Up to date/).waitFor();
   const version = (await context.request.get(origin + '/version.json'));
   const { build } = await version.json();

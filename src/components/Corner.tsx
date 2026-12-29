@@ -1,3 +1,4 @@
+import { SettingsSection } from './SettingsSections';
 import { useEffect, useRef, useState } from 'react';
 import { Watch } from 'lucide-react';
 import type { UserProfile, WorkoutSession } from '../types';
@@ -70,8 +71,7 @@ export function CornerSettings({ profile, history }: Props) {
     } catch { setStatus('Could not export these lifts. Try again.'); }
   }
 
-  return <section className="card space-y-3 corner-settings">
-    <h2>Garmin via Corner</h2>
+  return <SettingsSection id="garmin" title="Garmin via Corner" className="corner-settings">
     <p>From Corner settings, download the JSON export. Choose it here to show sleep, heart rate, HRV, mileage, workload and plans for {profile.name}.</p>
     <p>Only the summary stays in this tab until reload, profile switch or removal. Nothing is uploaded or shared with a partner. Your program stays unchanged.</p>
     {summary && <div className="flex flex-wrap items-center justify-between">
@@ -95,7 +95,7 @@ export function CornerSettings({ profile, history }: Props) {
       <p>For the older Corner importer, save a separate file with {profile.name}’s logged sets, exercise names and workout times. This file cannot restore J&amp;T. Open it manually in Corner.</p>
       <button type="button" className="btn-secondary w-full mt-3" onClick={exportLifts}>Save lifting file for Corner</button>
     </details>
-  </section>;
+  </SettingsSection>;
 }
 
 export function CornerCard({ profile, history, week, day, rollover }: Props & { week: number; day: number; rollover?: boolean }) {
