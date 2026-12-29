@@ -1,12 +1,11 @@
 // Client-facing push API: save/delete this device's subscription, and tell the partner's device something happened.
 // Deployed with --no-verify-jwt: the secret pairing code is the credential, exactly like the sync functions.
-import { CODE_PATTERN, cleanText, corsHeaders, db, hashCode, isPushEndpoint, json, sendPush, type SubscriptionRow } from '../_shared/push.ts';
+import { CODE_PATTERN, cleanText, corsHeaders, db, hashCode, isPushEndpoint, json, sendRaw, type SubscriptionRow } from '../_shared/push.ts';
 
-type Kind = 'trained' | 'pr' | 'badge' | 'taunt';
+import { deliver, type Alert, type Kind } from './delivery.ts';
+
 const KINDS: Kind[] = ['trained', 'pr', 'badge', 'taunt'];
 const PREF_KEYS = ['partner', 'shoutouts', 'taunts', 'reminder', 'streak', 'nudge'];
-/** At most one push of each kind to a device per this many ms. */
-const RATE_MS: Record<Kind, number> = { trained: 5 * 60_000, pr: 5 * 60_000, badge: 5 * 60_000, taunt: 10 * 60_000 };
 
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 function isTimeZone(v: unknown): v is string {
@@ -27,6 +26,7 @@ Deno.serve(async (request) => {
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return json({ error: 'bad json' }, 400); }
 
+  if (!body || typeof body !== 'object') return json({ error: 'bad body' }, 400);
   const code = body.code;
   const device = body.device;
   if (typeof code !== 'string' || !CODE_PATTERN.test(code)) return json({ error: 'bad code' }, 400);
@@ -35,17 +35,19 @@ Deno.serve(async (request) => {
   const client = db();
 
   if (body.action === 'delete') {
-    await client.from('push_subscriptions').delete().eq('code_hash', codeHash).eq('device_id', device);
+    const { error } = await client.from('push_subscriptions').delete().eq('code_hash', codeHash).eq('device_id', device);
+    if (error) return json({ error: 'delete failed' }, 503);
     return json({ ok: true });
   }
 
   if (body.action === 'save') {
     const sub = body.subscription as Record<string, unknown> | undefined;
     const keys = (sub?.keys ?? {}) as Record<string, unknown>;
-    if (!sub || !isPushEndpoint(sub.endpoint) || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') return json({ error: 'bad subscription' }, 400);
+    if (!sub || !isPushEndpoint(sub.endpoint) || typeof keys.p256dh !== 'string' || !keys.p256dh || typeof keys.auth !== 'string' || !keys.auth) return json({ error: 'bad subscription' }, 400);
     const settings = (body.settings ?? {}) as Record<string, unknown>;
     // A pairing has two phones, so it never has more than two subscriptions.
-    const { data: existing } = await client.from('push_subscriptions').select('device_id').eq('code_hash', codeHash);
+    const { data: existing, error: readError } = await client.from('push_subscriptions').select('device_id').eq('code_hash', codeHash);
+    if (readError) return json({ error: 'lookup failed' }, 503);
     if (!(existing ?? []).some((row) => row.device_id === device) && (existing ?? []).length >= 2) return json({ error: 'pairing full' }, 409);
     const days = Array.isArray(settings.trainDays) ? settings.trainDays.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6) : [0, 1, 3, 4];
     const { error } = await client.from('push_subscriptions').upsert({
@@ -64,43 +66,64 @@ Deno.serve(async (request) => {
     return json({ ok: true });
   }
 
+  if (body.action === 'status' || body.action === 'test') {
+    const { data, error } = await client.from('push_subscriptions').select('*')
+      .eq('code_hash', codeHash).eq('device_id', device).maybeSingle();
+    if (error) return json({ error: 'lookup failed' }, 503);
+    const sub = data as SubscriptionRow | null;
+    // Never return endpoints or keys. A self-test must prove possession of the current endpoint.
+    if (!sub || !body.endpoint || sub.endpoint !== body.endpoint) {
+      return json({ ok: true, registered: false, status: 'missing' });
+    }
+    if (body.action === 'status') {
+      const keys = body.keys as Record<string, unknown> | undefined;
+      return json({
+        ok: true, registered: true, refreshKeys: keys?.p256dh !== sub.p256dh || keys?.auth !== sub.auth,
+        prefs: cleanPrefs(sub.prefs), reminderTime: sub.reminder_time.slice(0, 5), trainDays: sub.train_days, tz: sub.tz,
+      });
+    }
+    return dispatch(sub, { kind: 'test' });
+  }
+
   if (body.action === 'notify') {
     const kind = body.kind as Kind;
     if (!KINDS.includes(kind)) return json({ error: 'bad kind' }, 400);
-    // Sender name comes from the sender's own synced snapshot; the detail (a lift or badge name) is short, plain text.
-    const { data: rows } = await client.from('partner_snapshots').select('device_id, snapshot').eq('code_hash', codeHash);
-    if (!rows?.length) return json({ error: 'unknown pairing' }, 404);
-    const mine = rows.find((row) => row.device_id === device);
-    const name = cleanText((mine?.snapshot as { name?: string } | undefined)?.name) || 'Your partner';
-    const detail = cleanText(body.detail);
-
-    const { data: subs } = await client.from('push_subscriptions').select('*').eq('code_hash', codeHash).neq('device_id', device);
-    let sent = 0;
-    for (const sub of (subs ?? []) as SubscriptionRow[]) {
-      const prefs = sub.prefs ?? {};
-      let effective: Kind = kind;
-      // Someone who only wants "partner trained" still hears about the workout, just without the PR/badge detail.
-      if ((kind === 'pr' || kind === 'badge') && prefs.shoutouts === false) effective = 'trained';
-      if (effective === 'trained' && prefs.partner === false) continue;
-      if (effective === 'taunt' && prefs.taunts === false) continue;
-      const last = Number((sub.last_sent ?? {})[effective]) || 0;
-      if (Date.now() - last < RATE_MS[effective]) continue;
-
-      const payloads: Record<Kind, { title: string; body: string }> = {
-        trained: { title: `${name} just trained 💪`, body: 'Your turn? Open the app and keep pace.' },
-        pr: { title: `${name} hit a PR 🔥`, body: detail ? `New best on ${detail}. Can you match it?` : 'New personal best. Can you match it?' },
-        badge: { title: `${name} unlocked a badge 🏅`, body: detail ? `"${detail}". Go earn yours.` : 'Go earn yours.' },
-        taunt: { title: `${name} sent you a taunt 😏`, body: 'Open the app to read it.' },
-      };
-      const ok = await sendPush(client, sub, { ...payloads[effective], tag: `partner-${effective}` });
-      if (ok) {
-        sent += 1;
-        await client.from('push_subscriptions').update({ last_sent: { ...(sub.last_sent ?? {}), [effective]: Date.now() } })
-          .eq('code_hash', codeHash).eq('device_id', sub.device_id);
-      }
+    const eventId = body.eventId;
+    if (eventId !== undefined && (kind === 'taunt' || typeof eventId !== 'string' || !/^workout-[a-z0-9]{6,24}$/.test(eventId))) {
+      return json({ error: 'bad event' }, 400);
     }
-    return json({ ok: true, sent });
+    const { data: rows, error } = await client.from('partner_snapshots').select('device_id,snapshot').eq('code_hash', codeHash);
+    if (error) return json({ error: 'lookup failed' }, 503);
+    const mine = rows?.find(row => row.device_id === device);
+    const partner = rows?.find(row => row.device_id !== device);
+    if (!mine || !partner || rows?.length !== 2) return json({ ok: true, sent: 0, status: 'unpaired' });
+    const { data: sub, error: subError } = await client.from('push_subscriptions').select('*')
+      .eq('code_hash', codeHash).eq('device_id', partner.device_id).maybeSingle();
+    if (subError) return json({ error: 'lookup failed' }, 503);
+    if (!sub) return json({ ok: true, sent: 0, status: 'missing' });
+    return dispatch(sub as SubscriptionRow, {
+      kind, name: cleanText(mine.snapshot?.name) || 'Your partner', detail: cleanText(body.detail),
+      eventId: typeof eventId === 'string' ? eventId : undefined,
+    });
   }
 
   return json({ error: 'bad action' }, 400);
+
+  async function dispatch(sub: SubscriptionRow, alert: Alert) {
+    // Compare and set on this endpoint so simultaneous retries cannot both send.
+    const status = await deliver(sub, alert, Date.now(), {
+      replace: async (before, after) => {
+        const { data, error } = await client.from('push_subscriptions').update({ last_sent: after })
+          .eq('code_hash', codeHash).eq('device_id', sub.device_id).eq('endpoint', sub.endpoint)
+          .eq('last_sent', JSON.stringify(before)).select('device_id');
+        return !error && data?.length === 1;
+      },
+      send: payload => sendRaw(sub, payload),
+      remove: async () => {
+        await client.from('push_subscriptions').delete().eq('code_hash', codeHash)
+          .eq('device_id', sub.device_id).eq('endpoint', sub.endpoint);
+      },
+    });
+    return json({ ok: true, sent: status === 'accepted' ? 1 : 0, status });
+  }
 });

@@ -183,6 +183,8 @@ function validateSession(value: unknown, profileIds: Set<string>): value is Work
     && (value.isDemo === undefined || typeof value.isDemo === 'boolean')
     && (value.timer === undefined || (isObject(value.timer)
       && finiteNonNegative(value.timer.accumulatedMs)
+      && (value.timer.pausedRestMs === undefined || (value.timer.runningSince === null && finiteNonNegative(value.timer.pausedRestMs)))
+      && (value.timer.pausedSlotId === undefined || (value.timer.runningSince === null && typeof value.timer.pausedSlotId === 'string'))
       && (value.timer.runningSince === null || finiteNonNegative(value.timer.runningSince))))
     && oneOf(value.status, ['active', 'partial', 'completed', 'skipped'])
     && typeof value.isPartial === 'boolean'

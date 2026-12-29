@@ -339,6 +339,9 @@ export interface CustomWorkoutTemplate {
 }
 
 export interface WorkoutTimer {
+  /** Only present on a paused draft. Work and rest resume together. */
+  pausedRestMs?: number;
+  pausedSlotId?: string;
   /** Active milliseconds accumulated before the current running segment. */
   accumulatedMs: number;
   /** Start of the current running segment, or null while paused. */
@@ -366,7 +369,7 @@ export interface RunSession {
 }
 
 export interface BackupExportData {
-  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+  version: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
   timestamp: number;
   profiles: UserProfile[];
   sessions: WorkoutSession[];

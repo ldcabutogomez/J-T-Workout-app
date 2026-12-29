@@ -7,6 +7,7 @@ import {
 import { getDayPrescription } from '../src/program/prescriptions';
 import { swapKey } from '../src/program/swapOptions';
 import { StorageService } from '../src/storage/db';
+import { isWorkoutPaused, toggleWorkoutTimer, workoutElapsedMs } from '../src/lib/workoutTimer';
 import { BACKUP_APP, SCHEMA_VERSION } from '../src/storage/schema';
 import type { BackupExportData, WorkoutSession } from '../src/types';
 import { completeSession, profile } from './helpers';
@@ -204,4 +205,29 @@ test('a completion claim requires the prescribed slots and sets and matching sta
     b => { b.sessions[0].status = 'skipped'; b.sessions[0].isSkipped = true; },
     b => { b.sessions[0].isDemo = true; },
   ]);
+});
+
+test('a paused draft keeps active time, cursor and remaining rest through export and restore', async () => {
+  const draft = createWorkoutSession(owner, getDayPrescription(1, 1, owner), 1000);
+  const slotId = draft.exercises[1].slotId;
+  const paused = toggleWorkoutTimer(draft, 7000, { restMs: 42650, slotId });
+  const from = open('pause-source');
+  await from.saveProfile(owner);
+  await from.saveActiveSession(paused);
+  const target = open('pause-destination');
+  const saved = await from.exportBackup();
+  assert.equal((await target.importBackup(saved)).success, true);
+  const restored = (await target.getActiveSession(owner.id))!;
+  assert.ok(isWorkoutPaused(restored));
+  assert.deepEqual(restored.timer, { accumulatedMs: 6000, runningSince: null, pausedSlotId: slotId, pausedRestMs: 42650 });
+  assert.equal(workoutElapsedMs(restored, 900_000), 6000);
+  const resumed = toggleWorkoutTimer(restored, 900_000);
+  assert.equal(workoutElapsedMs(resumed, 900_750), 6750);
+  assert.equal(isWorkoutPaused({ ...restored, isEditingCompleted: true }), false);
+  for (const change of [{ pausedRestMs: -1 }, { pausedSlotId: [] }, { runningSince: 42 }]) {
+    const corrupt = JSON.parse(saved);
+    Object.assign(corrupt.activeSessions[0].timer, change);
+    assert.equal((await target.importBackup(JSON.stringify(corrupt))).success, false);
+    assert.deepEqual((await target.getActiveSession(owner.id))?.timer, restored.timer);
+  }
 });

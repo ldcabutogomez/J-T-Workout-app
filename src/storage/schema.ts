@@ -15,9 +15,10 @@ import type { BackupExportData, UserProfile } from '../types';
  *   8: optional workout view and Full view auto-advance preferences.
  *   9: local gym, display, training preferences and optional superset pairings.
  *  10: optional rollover preference, calendar slots and workout labels.
+ *  11: optional rest time and exercise selection on a paused workout.
  * Add a step to `migrateBackup` / `sanitizeProfile` whenever the shape changes, never edit an old one.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 export const BACKUP_APP = 'GZCL_Jacked_And_Tan_2_Partner_Engine';
 /** Oldest backup version this build can still read. */
 export const OLDEST_BACKUP_VERSION = 2;
@@ -167,6 +168,7 @@ export function migrateBackup(raw: unknown): BackupMigration {
   if (value.version === 8) value = { ...value, version: 9 };
   // No automatic changes to dates or preferences on import.
   if (value.version === 9) value = { ...value, version: 10 };
+  if (value.version === 10) value = { ...value, version: 11 };
   if (Array.isArray(value.profiles)) {
     value = { ...value, profiles: value.profiles.map((p) => sanitizeProfile(p)) };
   }

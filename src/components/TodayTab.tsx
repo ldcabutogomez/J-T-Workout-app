@@ -80,7 +80,7 @@ interface TodayTabProps {
   onBackoffDecision: (slotId: string, load: number) => void;
   onCompleteWorkout: () => void;
   onDiscardActiveWorkout: () => void;
-  onToggleTimer: () => void;
+  onPause: (slotId?: string) => void;
   onReorderExercise: (slotId: string, targetSlotId: string) => void;
   onSkipSession: () => void;
   onSwapExercise: (slotId: string, originalExerciseId: string, alternativeId: string) => void;
@@ -126,7 +126,7 @@ export function TodayTab({
   onBackoffDecision,
   onCompleteWorkout,
   onDiscardActiveWorkout,
-  onToggleTimer,
+  onPause,
   onReorderExercise,
   onSkipSession,
   onSwapExercise,
@@ -343,7 +343,7 @@ export function TodayTab({
         </div>
       </div>}
       <aside className="session-monitor" aria-label="Workout overview">
-        <SessionProgress session={activeSession} profile={profile} history={history} onToggleTimer={onToggleTimer}
+        <SessionProgress session={activeSession} profile={profile} history={history} onPause={() => onPause(step?.exercise.slotId)}
           focus={focus} saving={saving} onNavigate={navigation.show} onViewChange={view => { navigation.resume(); onViewChange(view); }} />
         {!focus && <div className="card session-controls">
           <div className="flex gap-2">
@@ -727,11 +727,11 @@ function WeekCard({ profile, streak, battery }: { profile: UserProfile; streak: 
   );
 }
 
-function SessionProgress({ session, profile, history, onToggleTimer, focus, saving, onNavigate, onViewChange }: {
+function SessionProgress({ session, profile, history, onPause, focus, saving, onNavigate, onViewChange }: {
   session: WorkoutSession;
   profile: UserProfile;
   history: WorkoutSession[];
-  onToggleTimer: () => void;
+  onPause: (slotId?: string) => void;
   focus: boolean;
   saving: boolean;
   onNavigate: () => void;
@@ -754,8 +754,8 @@ function SessionProgress({ session, profile, history, onToggleTimer, focus, savi
     <>
     <div className="card session-stats">
       <div className="session-toolbar">
-        {focus && <button className="focus-elapsed" type="button" onClick={onToggleTimer} aria-label={running ? 'Pause workout timer' : 'Resume workout timer'}>
-          {running ? <Pause size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+        {focus && <button className="focus-elapsed" type="button" onClick={() => onPause()} disabled={saving || !running} aria-label="Pause workout">
+          <span><Pause size={14} aria-hidden /> Pause</span>
           {formatWorkoutElapsed(workoutElapsedMs(session, now))}
         </button>}
         <WorkoutEstimate session={session} history={history} now={now} />
@@ -766,7 +766,8 @@ function SessionProgress({ session, profile, history, onToggleTimer, focus, savi
       {!focus && <div className="session-totals" aria-label="Live workout statistics">
         <div className="min-w-0"><span className="block text-xs font-medium text-muted">Volume</span><strong className="font-mono text-lg">{volume.toLocaleString()}</strong><span className="ml-1 text-xs text-muted">{session.settingsSnapshot.unit}</span></div>
         <div className="min-w-0"><span className="block text-xs font-medium text-muted">Elapsed</span><strong className="font-mono text-lg">{formatWorkoutElapsed(workoutElapsedMs(session, now))}</strong></div>
-        <button type="button" onClick={onToggleTimer} className="rounded-xl bg-sunk p-2 text-center text-ink" aria-label={running ? 'Pause workout timer' : 'Resume workout timer'}><span className="block text-xs font-medium text-muted">Timer</span><span className="mt-0.5 inline-flex items-center gap-1 text-sm font-black">{running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{running ? 'Pause' : 'Resume'}</span></button>
+        {!session.isEditingCompleted && <button type="button" onClick={() => onPause()} disabled={saving || !running}
+          className="pause-action" aria-label="Pause workout"><Pause size={17} aria-hidden />Pause</button>}
       </div>}
       <div className="session-progress">
       <button type="button" aria-label="Open exercise navigator" aria-haspopup="dialog" onClick={onNavigate}>

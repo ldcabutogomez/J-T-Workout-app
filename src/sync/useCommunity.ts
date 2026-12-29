@@ -3,9 +3,9 @@ import type { UserProfile, WorkoutSession } from '../types';
 import { snapshotFromHistory, type PartnerSnapshot } from '../engine/leaderboard';
 import type { ActivitySummary } from '../engine/activity';
 import type { CloudConfig } from './cloud';
-import { pushSupport, readVapidKey, urlBase64ToUint8Array, type PushSupport } from './push';
+import { pushSupport, readVapidKey, phoneSubscription, type PushSupport } from './push';
 import { consumeAuthRedirect, freshSession, loadSession, saveSession, sendMagicLink, verifyEmailCode, type AuthSession } from './auth';
-import { addComment, countUnread, deleteComment, deleteCommunityPush, fetchComments, fetchFeed, fetchNotifications, saveCommunityPush, type NotificationItem, publishActivities, publishActivity, pullMembers, removeActivity, removeActivityById, setLike, upsertMember, type CommentItem, type FeedItem, type PublishItem } from './community';
+import { communityEndpoint, pairedAvatar, type Member, addComment, countUnread, deleteComment, deleteCommunityPush, fetchComments, fetchFeed, fetchNotifications, saveCommunityPush, type NotificationItem, publishActivities, publishActivity, pullMembers, removeActivity, removeActivityById, setLike, upsertMember, type CommentItem, type FeedItem, type PublishItem } from './community';
 
 export interface CommunityState {
   configured: boolean;
@@ -14,6 +14,7 @@ export interface CommunityState {
   userId?: string;
   /** Your display name as shown on posts and comments. */
   members: PartnerSnapshot[];
+  partnerPhoto?: ReturnType<typeof pairedAvatar>;
   feed: FeedItem[];
   busy: boolean;
   error: string | null;
@@ -26,7 +27,7 @@ export interface CommunityState {
   /** Marks everything as seen. */
   markNotificationsSeen: () => void;
   /** Phone push for likes and comments: whether this build and phone can do it, and whether it is on. */
-  push: { support: PushSupport | 'not-configured'; enabled: boolean; busy: boolean };
+  push: { support: PushSupport | 'not-configured'; enabled: boolean; busy: boolean; warning?: string };
   enablePush: () => Promise<string | null>;
   disablePush: () => Promise<void>;
   /** True while an email or code request is in flight. */
@@ -55,10 +56,10 @@ export interface CommunityState {
 }
 
 /** Accounts, the global leaderboard and the activity feed. Inert without a backend or a signed-in person. */
-export function useCommunity(config: CloudConfig | null, profile: UserProfile | null, history: WorkoutSession[], getHistory: () => Promise<WorkoutSession[]>, deviceId: string): CommunityState {
+export function useCommunity(config: CloudConfig | null, profile: UserProfile | null, history: WorkoutSession[], getHistory: () => Promise<WorkoutSession[]>, deviceId: string, partners: PartnerSnapshot[] = []): CommunityState {
   // The magic-link redirect must be read before the stored session, or the first render after the link shows signed out.
   const [session, setSession] = useState<AuthSession | null>(() => { consumeAuthRedirectOnce(); return loadSession(); });
-  const [members, setMembers] = useState<PartnerSnapshot[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => consumeAuthRedirectOnce());
@@ -69,17 +70,36 @@ export function useCommunity(config: CloudConfig | null, profile: UserProfile | 
   const [seenAt, setSeenAt] = useState(0);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushWarning, setPushWarning] = useState<string>();
+  const checking = useRef(false);
+  const pushKey = session ? `jnt2_activity_push_${session.userId}_${deviceId}` : null;
+  const rememberPush = (enabled: boolean) => {
+    setPushEnabled(enabled);
+    setPushWarning(undefined);
+    if (pushKey) {
+      try {
+        if (enabled) localStorage.setItem(pushKey, 'on');
+        else localStorage.removeItem(pushKey);
+      } catch { /* The account registration is authoritative. */ }
+    }
+  };
   const [comments, setComments] = useState<Record<string, CommentItem[]>>({});
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const running = useRef(false);
 
+  const refreshing = useRef<{ owner: AuthSession; result: Promise<AuthSession | null> } | null>(null);
   /** The current session, refreshed if needed. Signs out when the server refuses the refresh. */
   const usable = useCallback(async (): Promise<AuthSession | null> => {
     const current = sessionRef.current;
     if (!config || !current) return null;
-    const next = await freshSession(config, current);
-    if (!next) { saveSession(null); setSession(null); return null; }
+    if (refreshing.current?.owner !== current) {
+      refreshing.current = { owner: current, result: freshSession(config, current) };
+    }
+    const request = refreshing.current;
+    const next = await request.result.finally(() => { if (refreshing.current === request) refreshing.current = null; });
+    if (sessionRef.current !== current) return sessionRef.current?.userId === current.userId ? sessionRef.current : null;
+    if (!next) { sessionRef.current = null; saveSession(null); setSession(null); return null; }
     if (next !== current) { saveSession(next); setSession(next); sessionRef.current = next; }
     return next;
   }, [config]);
@@ -113,11 +133,50 @@ export function useCommunity(config: CloudConfig | null, profile: UserProfile | 
   }, [seenKey]);
 
   useEffect(() => {
-    if (!session || !('serviceWorker' in navigator) || !('PushManager' in window)) { setPushEnabled(false); return; }
+    setPushEnabled(false);
+    setPushBusy(false);
+    setPushWarning(undefined);
+    checking.current = false;
+    if (!config || !pushKey || !readVapidKey()) return;
     let live = true;
-    void navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription()).then((subscription) => { if (live) setPushEnabled(Boolean(subscription) && Notification.permission === 'granted'); }).catch(() => undefined);
-    return () => { live = false; };
-  }, [session?.userId]);
+    const refresh = async () => {
+      if (document.hidden || checking.current) return;
+      if (pushSupport() !== 'ready' || Notification.permission !== 'granted') {
+        setPushEnabled(false);
+        return;
+      }
+      checking.current = true;
+      setPushBusy(true);
+      try {
+        const active = await usable();
+        if (!live || !active) return;
+        const endpoint = await communityEndpoint(config, active, deviceId);
+        let optedIn = false;
+        try { optedIn = localStorage.getItem(pushKey) === 'on'; } catch { /* server only */ }
+        if (!live) return;
+        if (!endpoint && !optedIn) { rememberPush(false); return; }
+        const sub = await phoneSubscription('repair');
+        if (!live || !sub || sessionRef.current?.userId !== active.userId) return;
+        if (endpoint !== sub.endpoint) await saveCommunityPush(config, active, deviceId, sub.toJSON());
+        if (live) rememberPush(true);
+      } catch {
+        if (live) {
+          setPushEnabled(false);
+          setPushWarning('Could not verify likes and comments. Reconnect online or tap to enable them.');
+        }
+      } finally {
+        if (live) { checking.current = false; setPushBusy(false); }
+      }
+    };
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      live = false;
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [pushKey, config, usable, deviceId]);
 
   const syncRef = useRef(sync);
   syncRef.current = sync;
@@ -140,6 +199,7 @@ export function useCommunity(config: CloudConfig | null, profile: UserProfile | 
     email: session?.email,
     userId: session?.userId,
     members, feed, busy, error, linkSentTo, authBusy,
+    partnerPhoto: pairedAvatar(members, partners, session?.userId),
     notifications,
     unread: countUnread(notifications, seenAt),
     markNotificationsSeen: () => {
@@ -147,32 +207,32 @@ export function useCommunity(config: CloudConfig | null, profile: UserProfile | 
       setSeenAt(latest);
       if (seenKey) { try { localStorage.setItem(seenKey, String(latest)); } catch { /* the badge simply returns next visit */ } }
     },
-    push: { support: readVapidKey() ? pushSupport() : 'not-configured', enabled: pushEnabled, busy: pushBusy },
+    push: { support: readVapidKey() ? pushSupport() : 'not-configured', enabled: pushEnabled, busy: pushBusy, warning: pushWarning },
     enablePush: async () => {
-      const key = readVapidKey();
-      if (!config || !key) return 'Push is not configured in this build.';
+      if (!config || !readVapidKey()) return 'Push is not configured in this build.';
+      if (checking.current) return null;
+      checking.current = true;
       setPushBusy(true);
       try {
+        const subscription = await phoneSubscription('enable');
         const active = await usable();
-        if (!active) return 'You are signed out.';
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') return 'Notifications were not allowed. You can allow them in your phone settings.';
-        const registration = await navigator.serviceWorker.ready;
-        const subscription = (await registration.pushManager.getSubscription())
-          ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) as BufferSource });
+        if (!active || active.userId !== session?.userId) return 'You are signed out.';
+        if (!subscription) return 'Reconnect notifications on this phone.';
         await saveCommunityPush(config, active, deviceId, subscription.toJSON());
-        setPushEnabled(true);
+        if (sessionRef.current?.userId === active.userId) rememberPush(true);
         return null;
-      } catch (e) { return (e as Error).message; } finally { setPushBusy(false); }
+      } catch (e) { return (e as Error).message; } finally { checking.current = false; setPushBusy(false); }
     },
     disablePush: async () => {
-      if (!config) return;
+      if (!config || checking.current) return;
+      checking.current = true;
       setPushBusy(true);
       try {
         const active = await usable();
-        if (active) await deleteCommunityPush(config, active, deviceId);
-        setPushEnabled(false);
-      } catch (e) { setError((e as Error).message); } finally { setPushBusy(false); }
+        if (!active || active.userId !== session?.userId) return;
+        await deleteCommunityPush(config, active, deviceId);
+        if (sessionRef.current?.userId === active.userId) rememberPush(false);
+      } catch (e) { setPushWarning((e as Error).message); } finally { checking.current = false; setPushBusy(false); }
     },
     signIn: async (email) => {
       if (!config) return;
@@ -194,7 +254,7 @@ export function useCommunity(config: CloudConfig | null, profile: UserProfile | 
     },
     haveCode: (email) => { setError(null); setLinkSentTo(email.trim()); },
     cancelSignIn: () => { setLinkSentTo(null); setError(null); },
-    signOut: () => { saveSession(null); setSession(null); setMembers([]); setFeed([]); setLinkSentTo(null); },
+    signOut: () => { sessionRef.current = null; saveSession(null); setSession(null); setMembers([]); setFeed([]); setLinkSentTo(null); },
     refresh: () => void sync(),
     toggleLike: (id) => {
       const item = feed.find((entry) => entry.id === id);

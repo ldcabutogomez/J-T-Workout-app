@@ -12,6 +12,7 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
   const cursorKey = 'jnt2_cursor:' + JSON.stringify([session?.profileId, session?.sessionId, session?.startTime, !!session?.isEditingCompleted]);
   function readCursor(): Selection {
     if (session) {
+      if (session.timer?.pausedSlotId) return { slotId: session.timer.pausedSlotId };
       try { return { slotId: sessionStorage.getItem(cursorKey) ?? undefined }; } catch { /* memory only */ }
     }
     return {};
@@ -41,6 +42,15 @@ export function useWorkoutNavigation(session: WorkoutSession | null, focus: bool
   const currentSlot = flow?.current?.exercise.slotId;
   const active = !!session;
   const previousView = useRef(focus);
+  const paused = session?.timer?.runningSince === null;
+  const previousPause = useRef(paused);
+  useEffect(() => {
+    if (previousPause.current && !paused && session && !session.isEditingCompleted) {
+      setSelection({ slotId: currentSlot });
+      setJump({ manual: true });
+    }
+    previousPause.current = paused;
+  }, [paused, session, currentSlot]);
   useEffect(() => {
     if (previousView.current !== focus && session) setJump({ manual: true });
     previousView.current = focus;

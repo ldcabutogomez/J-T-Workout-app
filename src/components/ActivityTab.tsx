@@ -41,7 +41,7 @@ function Thread({ community, item, me }: { community: CommunityState; item: Feed
         const mineComment = c.userId === community.userId;
         return (
           <div key={c.id} className="flex items-start gap-2.5">
-            <Avatar profile={mineComment && me ? me : { id: c.userId, name: c.name, avatar: c.avatar ? { photo: c.avatar.thumb, color: c.avatar.color } : undefined }} size={28} decorative />
+            <Avatar profile={mineComment && me ? me : { id: c.userId, name: c.name, avatar: community.partnerPhoto?.userId === c.userId ? community.partnerPhoto.avatar : c.avatar ? { photo: c.avatar.thumb, color: c.avatar.color } : undefined }} size={28} decorative />
             <div className="min-w-0 flex-1">
               <div className={`rounded-2xl rounded-tl-md px-3 py-2 ${mineComment ? 'bg-accent/10' : 'bg-sunk'}`}>
                 <p className="flex items-baseline justify-between gap-2">
@@ -87,7 +87,7 @@ function Card({ item, community, me, focusSignal }: { item: FeedItem; community:
   return (
     <article ref={ref} id={`post-${item.id}`} className={`card p-4 transition-shadow duration-500 ${flash ? 'ring-2 ring-accent shadow-lg' : ''}`}>
       <div className="flex items-center gap-2.5">
-        <Avatar profile={mine && me ? me : { id: item.userId, name: item.name, avatar: item.avatar ? { photo: item.avatar.thumb, color: item.avatar.color } : undefined }} size={36} decorative />
+        <Avatar profile={mine && me ? me : { id: item.userId, name: item.name, avatar: community.partnerPhoto?.userId === item.userId ? community.partnerPhoto.avatar : item.avatar ? { photo: item.avatar.thumb, color: item.avatar.color } : undefined }} size={36} decorative />
         <div className="min-w-0 flex-1">
           <p className="font-black text-ink text-sm truncate">{item.name}</p>
           <p className="text-xs text-muted">{ago(item.createdAt)}</p>
@@ -175,6 +175,8 @@ function Notifications({ community, onOpenPost }: { community: CommunityState; o
         )}
       </div>
       {pushHint && <p className="text-xs text-muted">{pushHint}</p>}
+      {push.support !== 'not-configured' && <p className="text-xs text-muted">For partner workout alerts, go to Settings → Notifications.</p>}
+      {push.warning && <p role="status" className="text-xs text-bad">{push.warning}</p>}
       {note && <p role="alert" className="text-xs text-bad">{note}</p>}
       {open && items.length > 0 && (
         <ul className="space-y-1.5 pt-1">

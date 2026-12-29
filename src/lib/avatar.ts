@@ -80,7 +80,7 @@ export async function fileToAvatarPhoto(file: File): Promise<string> {
 }
 
 /** Shrinks any avatar data URL to the partner thumbnail. Returns null if it cannot be made small enough. */
-export async function makeAvatarThumb(source: string): Promise<string | null> {
+export async function makeAvatarThumb(source: string, budget = AVATAR_THUMB_MAX_CHARS): Promise<string | null> {
   try {
     const image = new Image();
     image.src = source;
@@ -88,16 +88,17 @@ export async function makeAvatarThumb(source: string): Promise<string | null> {
     const { sx, sy, size } = squareCrop(image.naturalWidth, image.naturalHeight);
     if (size <= 0) return null;
     const canvas = document.createElement('canvas');
-    canvas.width = AVATAR_THUMB_SIZE;
-    canvas.height = AVATAR_THUMB_SIZE;
     const context = canvas.getContext('2d');
     if (!context) return null;
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, AVATAR_THUMB_SIZE, AVATAR_THUMB_SIZE);
-    context.drawImage(image, sx, sy, size, size, 0, 0, AVATAR_THUMB_SIZE, AVATAR_THUMB_SIZE);
-    for (const quality of [0.6, 0.5, 0.4, 0.3]) {
-      const dataUrl = canvas.toDataURL('image/jpeg', quality);
-      if (isJpegDataUrl(dataUrl, AVATAR_THUMB_MAX_CHARS)) return dataUrl;
+    for (const edge of [AVATAR_THUMB_SIZE, 48, 32, 24]) {
+      canvas.width = canvas.height = edge;
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, edge, edge);
+      context.drawImage(image, sx, sy, size, size, 0, 0, edge, edge);
+      for (const quality of [0.68, 0.54, 0.4, 0.3]) {
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        if (isJpegDataUrl(dataUrl, Math.min(AVATAR_THUMB_MAX_CHARS, budget))) return dataUrl;
+      }
     }
   } catch {
     // A thumbnail is optional; without one the partner sees your colored initial.

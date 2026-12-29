@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isWorkoutPaused } from './workoutTimer';
 import { reconcilePendingSetEdits } from './pendingSetEdits';
 import { dbService, DraftConflictError } from '../storage/db';
 import type { WorkoutSession, UserProfile } from '../types';
@@ -80,6 +81,7 @@ export function useWorkoutDraft() {
   function save(session: WorkoutSession, profile?: UserProfile) {
     if (exclusive.current) throw new Error('Wait for the current workout change to finish.');
     const previous = latest.current;
+    if (isWorkoutPaused(previous) && isWorkoutPaused(session)) throw new Error('Resume the workout before making changes.');
     latest.current = session;
     markSaving(true);
     const operation = tail.current.then(async () => {

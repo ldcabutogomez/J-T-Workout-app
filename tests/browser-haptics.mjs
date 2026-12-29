@@ -113,7 +113,7 @@ try {
     : { proxy: { server: proxy, bypass: '127.0.0.1' } });
 
   for (const focus of [false, true]) {
-    const lifter = { ...owner, workoutView: focus ? 'focus' : 'full' };
+    const lifter = { ...owner, ...(focus ? { colorTheme: 'blue', appearanceMode: 'dark' } : {}), workoutView: focus ? 'focus' : 'full' };
     const page = await fresh(lifter, createWorkoutSession(lifter, getDayPrescription(7, 1, lifter), now - 120000), 'iphone');
     const before = await read(page);
     const row = current(page);
@@ -159,9 +159,67 @@ try {
     await done(page, 0);
     await tap(page, 'Retry save');
     await done(page, 1);
-    const stored = await read(page);
+    let stored = await read(page);
     assert.equal(stored.exercises.flatMap(e => e.sets).filter(s => s.completed).length, 1);
     assert.deepEqual(await page.evaluate(() => window.signals), ['direct', 'direct']);
+    const restKey = 'jnt2_active_timer_target:' + lifter.id;
+    await page.waitForFunction(k => Number(localStorage.getItem(k)) > Date.now(), restKey);
+    const end = await page.evaluate(k => Number(localStorage.getItem(k)), restKey);
+    const pauseAt = now + 17_000;
+    await page.clock.setFixedTime(new Date(pauseAt));
+    const backoff = page.getByPlaceholder('Back-off load (lb)');
+    await backoff.fill('115');
+    if (focus) {
+      await tap(page, 'Use load');
+      await nums.first().fill('175');
+    }
+    if (!focus) {
+      await abortNextDraft(page);
+      await tap(page, 'Pause workout');
+      await button(page, 'Retry save').waitFor();
+      assert.deepEqual(await read(page), stored, 'failed pause cannot stop the persisted workout');
+      await tap(page, 'Retry save');
+    } else await tap(page, 'Pause workout');
+    const pause = page.getByRole('dialog', { name: 'Workout paused' });
+    await pause.waitFor();
+    await page.waitForFunction(k => document.querySelector('#root').inert && !localStorage.getItem(k), restKey);
+    const frozen = await read(page);
+    assert.equal(frozen.timer.runningSince, null);
+    assert.equal(frozen.timer.accumulatedMs, 137_000);
+    assert.equal(frozen.timer.pausedRestMs, end - pauseAt);
+    assert.ok(frozen.timer.pausedSlotId);
+    assert.ok(await page.locator('.log-set button').evaluateAll(buttons =>
+      buttons.every(button => { button.focus(); return button.closest('[inert]') && document.activeElement !== button; })));
+    assert.equal(await pause.getByRole('button').count(), 1);
+    await page.keyboard.press('Escape');
+    const later = pauseAt + 3_600_000;
+    await page.clock.setFixedTime(new Date(later));
+    await page.reload();
+    await pause.waitFor();
+    assert.deepEqual(await read(page), frozen);
+    assert.equal(await pause.locator('.pause-time').innerText(), '2:17');
+    for (const [width, height] of [[320, 568], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      const box = await button(pause, 'Resume workout').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height);
+    }
+    if (process.env.JNT2_EVIDENCE) await page.screenshot({ path: process.env.JNT2_EVIDENCE + '/paused-' + focus + '.png' });
+    if (focus) await abortNextDraft(page);
+    await press(page, button(pause, 'Resume workout'));
+    if (focus) {
+      await button(page, 'Retry save').waitFor();
+      assert.deepEqual(await read(page), frozen, 'failed resume stays paused');
+      await tap(page, 'Retry save');
+    }
+    await pause.waitFor({ state: 'detached' });
+    await page.waitForFunction(k => Number(localStorage.getItem(k)) > Date.now(), restKey);
+    stored = await read(page);
+    assert.deepEqual(stored.timer, { accumulatedMs: 137_000, runningSince: later });
+    assert.equal(await page.evaluate(k => Number(localStorage.getItem(k)), restKey), later + end - pauseAt);
+    if (focus) assert.equal(await nums.first().inputValue(), '175', 'pending load survives pause and reload');
+    else assert.equal(await backoff.inputValue(), '115', 'pending back-off choice survives pause and reload');
+    assert.deepEqual(stored.exercises, frozen.exercises);
+    console.log('PASS paused timers, logging lock, failed write, reload, pending input and resume in ' + (focus ? 'Focus' : 'Full'));
     await tap(page, 'Settings');
     const test = button(page, 'Test iPhone tap');
     await press(page, test);

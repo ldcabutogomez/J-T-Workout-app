@@ -57,20 +57,34 @@ async function call(config: CloudConfig, session: AuthSession, path: string, ini
 export async function upsertMember(config: CloudConfig, session: AuthSession, name: string, gender: Gender | undefined, snapshot: PartnerSnapshot, fetchImpl: typeof fetch = fetch): Promise<void> {
   await call(config, session, 'community_members?on_conflict=user_id', {
     method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({ user_id: session.userId, display_name: name.trim().slice(0, 40) || 'Lifter', gender: gender ?? null, snapshot: { ...snapshot, pair: undefined }, updated_at: new Date().toISOString() }),
+    body: JSON.stringify({ user_id: session.userId, display_name: name.trim().slice(0, 40) || 'Lifter', gender: gender ?? null, snapshot: { ...snapshot, pair: undefined, avatar: undefined, workout: undefined, today: undefined, weekCodes: undefined, rolloverIndex: undefined }, updated_at: new Date().toISOString() }),
   }, fetchImpl);
 }
 
+export type Member = PartnerSnapshot & { sourceDeviceId: string };
+
+/** Only decorate this phone's view. Profile IDs can repeat on different installs. */
+export function pairedAvatar(members: Member[], partners: PartnerSnapshot[], userId?: string) {
+  if (!userId || partners.length !== 1) return undefined;
+  const partner = partners[0];
+  if (!partner.avatar?.thumb) return undefined;
+  const matches = members.filter(m => m.profileId === partner.profileId && m.sourceDeviceId === partner.deviceId);
+  if (matches.length !== 1 || !matches[0].deviceId.startsWith('u:')) return undefined;
+  const account = matches[0].deviceId.slice(2);
+  if (!account || account === userId) return undefined;
+  return { userId: account, avatar: { photo: partner.avatar.thumb, color: partner.avatar.color } };
+}
+
 /** Everyone else's snapshots. The server id replaces the device id so each member is one stable row. The snapshot keeps the profile id it was made with, so the same person is recognised across phones and accounts. */
-export async function pullMembers(config: CloudConfig, session: AuthSession, fetchImpl: typeof fetch = fetch): Promise<PartnerSnapshot[]> {
+export async function pullMembers(config: CloudConfig, session: AuthSession, fetchImpl: typeof fetch = fetch): Promise<Member[]> {
   const rows = await call(config, session, 'community_members?select=user_id,display_name,snapshot', { method: 'GET' }, fetchImpl);
   if (!Array.isArray(rows)) return [];
-  const out: PartnerSnapshot[] = [];
+  const out: Member[] = [];
   for (const row of rows as Array<{ user_id?: unknown; display_name?: unknown; snapshot?: unknown }>) {
     if (typeof row.user_id !== 'string' || row.user_id === session.userId) continue;
     const parsed = parseSnapshot(row.snapshot);
     if (parsed) delete parsed.pair;
-    if (parsed) out.push({ ...parsed, deviceId: `u:${row.user_id}`, name: typeof row.display_name === 'string' ? row.display_name : parsed.name });
+    if (parsed) out.push({ ...parsed, sourceDeviceId: parsed.deviceId, deviceId: `u:${row.user_id}`, name: typeof row.display_name === 'string' ? row.display_name : parsed.name });
   }
   return out;
 }
@@ -203,6 +217,14 @@ export function parseNotifications(rows: unknown): NotificationItem[] {
 
 /** How many notifications arrived after the last time the list was opened. */
 export const countUnread = (items: NotificationItem[], seenAt: number): number => items.filter((item) => item.createdAt > seenAt).length;
+
+/** The shared browser subscription alone says nothing about Activity registration. */
+export async function communityEndpoint(config: CloudConfig, session: AuthSession, deviceId: string, fetchImpl: typeof fetch = fetch) {
+  const rows = await call(config, session, `community_push?user_id=eq.${session.userId}&device_id=eq.${encodeURIComponent(deviceId)}&select=endpoint`,
+    { method: 'GET', cache: 'no-store' }, fetchImpl);
+  if (!Array.isArray(rows)) throw new Error('Could not verify Activity notifications.');
+  return typeof rows[0]?.endpoint === 'string' ? rows[0].endpoint as string : null;
+}
 
 /** Stores this phone's push subscription against the signed-in account. */
 export async function saveCommunityPush(config: CloudConfig, session: AuthSession, deviceId: string, subscription: PushSubscriptionJSON, fetchImpl: typeof fetch = fetch): Promise<void> {

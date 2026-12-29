@@ -1,5 +1,7 @@
 import { cleanPartnerPlan, type PartnerPlan } from '../engine/partnerPlan';
-import { parseSnapshot, type PartnerSnapshot } from '../engine/leaderboard';
+import { makeAvatarThumb } from '../lib/avatar';
+import type { UserProfile } from '../types';
+import { parseSnapshot, snapshotBudget, type PartnerSnapshot } from '../engine/leaderboard';
 
 /** Unambiguous alphabet (no 0/O/1/I) matching the `^[A-Z2-9]{10,32}$` check in supabase/schema.sql. */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -71,6 +73,17 @@ async function rpc<T>(config: CloudConfig, fn: string, body: unknown, fetchImpl:
   return (text ? JSON.parse(text) : null) as T;
 }
 
+/** Create a smaller wire copy if the recap crowded out the thumbnail.
+ * Never write a stale profile or upload the original photo to the feed. */
+export async function fitPartnerPhoto(snapshot: PartnerSnapshot, profile: UserProfile): Promise<PartnerSnapshot> {
+  const source = profile.avatar?.photo ?? profile.avatar?.thumb;
+  if (profile.id !== snapshot.profileId || profile.shareLive === false || !source || snapshot.avatar?.thumb) return snapshot;
+  const avatar = { color: profile.avatar?.color, thumb: '' };
+  const size = new TextEncoder().encode(JSON.stringify({ ...snapshot, avatar })).length;
+  const thumb = await makeAvatarThumb(source, snapshotBudget(snapshot) - size);
+  return thumb ? { ...snapshot, avatar: { ...avatar, thumb } } : snapshot;
+}
+
 export async function pushSnapshot(
   config: CloudConfig,
   code: string,
@@ -134,7 +147,13 @@ export const saveSyncProfile = (profileId: string) => {
   if (read(KEYS.me) !== profileId) write(KEYS.plan, null);
   write(KEYS.me, profileId);
 };
-export const clearPairing = () => { write(KEYS.plan, null); write(KEYS.code, null); write(KEYS.me, null); };
+export const clearPairing = () => {
+  write(KEYS.plan, null);
+  write(KEYS.code, null);
+  write(KEYS.me, null);
+  write('jnt2_workout_alerts', null);
+  write('jnt2_push_settings', null);
+};
 
 /** A new pairing or profile must opt in again. No pairing details go into profile backups. */
 export function readPartnerPlan(code: string, profileId: string): PartnerPlan | undefined {

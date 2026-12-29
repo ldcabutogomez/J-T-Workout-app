@@ -11,6 +11,9 @@ export interface RestRequest {
 }
 
 interface RestTimerProps {
+  remainingRef?: React.Ref<() => number>;
+  /** Undefined while running. A paused workout may have zero rest remaining. */
+  frozenMs?: number;
   focusTarget?: HTMLDivElement | null;
   /** Bump `id` to start a rest countdown without opening the panel (auto-start after a set). */
   restRequest?: RestRequest | null;
@@ -25,6 +28,8 @@ interface RestTimerProps {
 
 export const RestTimer: React.FC<RestTimerProps> = ({
   focusTarget,
+  remainingRef,
+  frozenMs,
   restRequest = null,
   setsLogged = 0,
   defaultT1Sec = 240, // 4:00 (T1: 3-5 min)
@@ -32,10 +37,13 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   defaultT3Sec = 90,  // 1:30 (T3: 60-90 sec)
   profileId = 'default',
 }) => {
+  const frozen = frozenMs !== undefined;
+  const previousFreeze = useRef(frozenMs);
   const timerKey = `jnt2_active_timer_target:${profileId}`;
   // One-time cleanup of the old shared key, which any profile on this phone could pick up.
   useEffect(() => { try { localStorage.removeItem('jnt2_active_timer_target'); } catch { /* storage unavailable */ } }, []);
   const [targetEndTimestamp, setTargetEndTimestamp] = useState<number | null>(() => {
+    if (frozen) return null;
     try {
       const end = Number(localStorage.getItem(timerKey));
       if (Number.isFinite(end) && end > Date.now()) return end;
@@ -55,9 +63,25 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   const panelRef = useDialog({ onClose: () => setIsOpen(false), active: isOpen, modal: false });
   const [totalSeconds, setTotalSeconds] = useState<number>(() => Math.max(1, secondsRemaining));
 
+  React.useImperativeHandle(remainingRef, () => () => Math.max(0, (targetEndTimestamp ?? 0) - Date.now()), [targetEndTimestamp]);
+  // Apply the rest change only once the matching workout save has committed.
+  React.useLayoutEffect(() => {
+    const previous = previousFreeze.current;
+    previousFreeze.current = frozenMs;
+    if (frozenMs !== undefined) {
+      setTargetEndTimestamp(null);
+      setIsOpen(false);
+      setRestDone(false);
+    } else if (previous) {
+      setTotalSeconds(Math.ceil(previous / 1000));
+      setSecondsRemaining(Math.ceil(previous / 1000));
+      setTargetEndTimestamp(Date.now() + previous);
+    }
+  }, [frozenMs]);
+
   // Sync remaining seconds with timestamp even after app backgrounding
   useEffect(() => {
-    if (!targetEndTimestamp) {
+    if (frozen || !targetEndTimestamp) {
       try { localStorage.removeItem(timerKey); } catch { /* memory only */ }
       setSecondsRemaining(0);
       return;
@@ -79,7 +103,7 @@ export const RestTimer: React.FC<RestTimerProps> = ({
     updateTimer();
     const interval = setInterval(updateTimer, 500);
     return () => clearInterval(interval);
-  }, [targetEndTimestamp]);
+  }, [targetEndTimestamp, frozen]);
 
   const startTimer = (seconds: number, open = true) => {
     const end = Date.now() + seconds * 1000;
@@ -94,7 +118,7 @@ export const RestTimer: React.FC<RestTimerProps> = ({
   useEffect(() => {
     if (!restRequest || restRequest.id === lastRequestId.current) return;
     lastRequestId.current = restRequest.id;
-    startTimer(restRequest.seconds, false);
+    if (!frozen) startTimer(restRequest.seconds, false);
   }, [restRequest]);
 
   const adjustTimer = (deltaSec: number) => {
@@ -120,6 +144,7 @@ export const RestTimer: React.FC<RestTimerProps> = ({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
+  if (frozen) return null;
   const isRunning = targetEndTimestamp !== null && secondsRemaining > 0;
   const progress = isRunning ? Math.min(1, Math.max(0, secondsRemaining / Math.max(totalSeconds, secondsRemaining))) : 0;
 

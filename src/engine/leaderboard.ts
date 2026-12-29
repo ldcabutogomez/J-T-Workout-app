@@ -168,6 +168,7 @@ export const isLiveFresh = (workout: LiveWorkout | undefined, now: number): work
 
 /** Largest snapshot we send. The server accepts 8192 bytes; the thumbnail is the first thing to go when close. */
 export const SNAPSHOT_SOFT_LIMIT = 7_500;
+export const snapshotBudget = (s: PartnerSnapshot) => s.pair ? 5800 : SNAPSHOT_SOFT_LIMIT;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const weekKey = (weekStartMs: number): string => {
@@ -260,7 +261,7 @@ export function snapshotFromHistory(
   const bytes = () => new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
   // Two arrays of calendar dates can cost more in PostgreSQL jsonb than
   // their wire representation. Leave extra room before attaching a photo.
-  const photoBudget = snapshot.pair ? 5800 : SNAPSHOT_SOFT_LIMIT;
+  const photoBudget = snapshotBudget(snapshot);
   if (snapshot.avatar?.thumb && bytes() > photoBudget) snapshot.avatar = { color: snapshot.avatar.color };
   if (snapshot.pair && bytes() > SNAPSHOT_SOFT_LIMIT) delete snapshot.pair;
   return snapshot;
@@ -277,7 +278,7 @@ function liveFields(profile: UserProfile, history: WorkoutSession[], now: number
   const next = nextWorkout(schedule, cycleHistory, today);
   if (next) out.today = { week: next.week, day: next.day, ...(next.rollover ? { rollover: true } : {}), lift: liftOf(next.week, next.day, profile).slice(0, 40) };
   Object.assign(out, sharedWeek(schedule, cycleHistory, today));
-  if (active && !active.isEditingCompleted && active.status === 'active') {
+  if (active && active.timer?.runningSince !== null && !active.isEditingCompleted && active.status === 'active') {
     // Program sessions exclude ad-hoc extras; every exercise in a custom workout is intentional.
     const exercises = requiredExercises(active);
     const sets = exercises.flatMap((exercise) => exercise.sets);

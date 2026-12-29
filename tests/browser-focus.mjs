@@ -139,10 +139,10 @@ try {
     assert.equal(await page.getByPlaceholder('Back-off load (lb)').inputValue(), '115');
     await tap(page, 'Use load');
     assert.equal(await inputs.first().inputValue(), '115');
-    await tap(page, 'Pause workout timer');
+    await tap(page, 'Pause workout');
     await page.getByText(/Paused · ~/).waitFor();
     assert.equal(await page.locator('.workout-estimate time').count(), 0);
-    await tap(page, 'Resume workout timer');
+    await tap(page, 'Resume workout');
     await tap(page, 'Open rest timer');
     await tap(page, 'Close rest timer dialog');
     await tap(page, 'Open exercise navigator');

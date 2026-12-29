@@ -11,7 +11,11 @@ export function workoutElapsedMs(session: Pick<WorkoutSession, 'timer' | 'startT
   return Math.max(0, session.timer.accumulatedMs + running);
 }
 
-export function toggleWorkoutTimer(session: WorkoutSession, now = Date.now()): WorkoutSession {
+export function isWorkoutPaused(session: WorkoutSession | null) {
+  return session?.status === 'active' && !session.isEditingCompleted && session.timer?.runningSince === null;
+}
+
+export function toggleWorkoutTimer(session: WorkoutSession, now = Date.now(), pause?: { restMs: number; slotId?: string }): WorkoutSession {
   const at = cleanNow(now);
   const timer: WorkoutTimer = session.timer ?? { accumulatedMs: 0, runningSince: session.startTime };
   return {
@@ -19,7 +23,11 @@ export function toggleWorkoutTimer(session: WorkoutSession, now = Date.now()): W
     updatedTime: at,
     timer: timer.runningSince === null
       ? { accumulatedMs: timer.accumulatedMs, runningSince: at }
-      : { accumulatedMs: timer.accumulatedMs + Math.max(0, at - timer.runningSince), runningSince: null },
+      : {
+        accumulatedMs: timer.accumulatedMs + Math.max(0, at - timer.runningSince), runningSince: null,
+        ...(pause?.restMs ? { pausedRestMs: pause.restMs } : {}),
+        ...(pause?.slotId ? { pausedSlotId: pause.slotId } : {}),
+      },
   };
 }
 

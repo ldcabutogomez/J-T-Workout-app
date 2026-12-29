@@ -29,7 +29,7 @@ interface SettingsTabProps {
   /** Opens the new-cycle flow. Undefined while a workout is in progress. */
   onStartNewCycle?: () => void;
   recovery?: React.ReactNode;
-  onUpdateProfile: (profile: UserProfile) => void;
+  onUpdateProfile: (profile: UserProfile) => Promise<boolean>;
   onExportBackup: () => void;
   onImportBackup: (json: string) => Promise<{ success: boolean; message: string }>;
   /** The active lifter's level, which unlocks themes, flair and taunts. */
@@ -262,10 +262,12 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint: strin
 
 const COLOR_NAMES: Record<string, string> = { accent: 'Accent', violet: 'Violet', cobalt: 'Cobalt', ok: 'Forest', gold: 'Ochre', ink: 'Ink', clay: 'Clay', teal: 'Teal' };
 
-function AvatarEditor({ profile, onUpdateProfile }: { profile: UserProfile; onUpdateProfile: (profile: UserProfile) => void }) {
+function AvatarEditor({ profile, onUpdateProfile }: { profile: UserProfile; onUpdateProfile: SettingsTabProps['onUpdateProfile'] }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const latest = useRef(profile);
+  latest.current = profile;
   const color = profile.avatar?.color ?? defaultAvatarColor(profile);
 
   const pick = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -273,9 +275,12 @@ function AvatarEditor({ profile, onUpdateProfile }: { profile: UserProfile; onUp
     event.target.value = '';
     if (!file) return;
     setBusy(true);
+    setMessage(null);
     try {
       const { photo, thumb } = await fileToAvatar(file);
-      onUpdateProfile({ ...profile, avatar: { ...profile.avatar, photo, thumb } });
+      const current = latest.current;
+      if (current.id !== profile.id) return;
+      if (!await onUpdateProfile({ ...current, avatar: { ...current.avatar, photo, thumb } })) throw new Error('Could not save the photo. Try again.');
       setMessage({ text: 'Photo saved on this device.' });
     } catch (error) {
       setMessage({ text: (error as Error).message, error: true });
@@ -284,10 +289,12 @@ function AvatarEditor({ profile, onUpdateProfile }: { profile: UserProfile; onUp
     }
   };
 
-  const removePhoto = () => {
+  const removePhoto = async () => {
+    setBusy(true);
     const { photo: _photo, thumb: _thumb, ...rest } = profile.avatar ?? {};
-    onUpdateProfile({ ...profile, avatar: rest });
-    setMessage({ text: 'Photo removed.' });
+    const saved = await onUpdateProfile({ ...profile, avatar: rest });
+    setBusy(false);
+    setMessage(saved ? { text: 'Photo removed.' } : { text: 'Could not remove the photo. Try again.', error: true });
   };
 
   return (
@@ -297,7 +304,7 @@ function AvatarEditor({ profile, onUpdateProfile }: { profile: UserProfile; onUp
         <Avatar profile={profile} size={72} />
         <div className="flex flex-col items-start gap-1">
           <button type="button" disabled={busy} onClick={() => inputRef.current?.click()} className="btn-secondary min-h-11">{profile.avatar?.photo ? 'Change photo' : 'Add photo'}</button>
-          {profile.avatar?.photo && <button type="button" onClick={removePhoto} className="min-h-11 px-1 text-sm font-bold text-bad">Remove photo</button>}
+          {profile.avatar?.photo && <button type="button" disabled={busy} onClick={removePhoto} className="min-h-11 px-1 text-sm font-bold text-bad">Remove photo</button>}
         </div>
         <input ref={inputRef} type="file" accept="image/*" onChange={pick} className="hidden" aria-label="Choose a profile photo" />
       </div>

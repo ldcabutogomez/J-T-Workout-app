@@ -46,12 +46,18 @@ Add a repository variable `VITE_VAPID_PUBLIC_KEY` (same place as `VITE_SUPABASE_
 For local dev, put it in `.env`.
 
 ## What gets sent
-- Partner trained, PR and badge shout-outs, and taunts: sent by `push-api` when a workout is finished or a taunt is sent.
+- A saved completion sends one private alert to the other phone in the pairing, independent of posting to Activity. If enabled, the alert can include one PR or badge. Skips, partial workouts, demos and history edits are excluded.
+- Each workout has a stable event ID. Failed sends stay on the originating phone for up to an hour and retry when the app is open and back online. Unlinking clears the queue. The function uses the existing `last_sent` field to suppress repeat sends and retain reminder limits.
+- Taunts are sent separately by `push-api`.
 - Workout reminder (at your chosen time on training days), streak at risk (6 pm), and a warm nudge (noon after 2+ days off):
   sent by `send-reminders`, at most one per phone per day, never before 7 am or after 10 pm local time.
 
 ## Testing
-Call the scheduler by hand (it prints how many phones it checked and notified):
+On each paired phone, open **Settings → Notifications**. Turn on or reconnect notifications, check **Partner trained**, then tap **Test notification on this phone**. A test targets only the current subscription. The service can confirm push acceptance. Check the phone for the banner to verify receipt.
+
+For a local regression test, run `node tests/browser-partner.mjs`. It builds with a simulated backend, generated profiles and a mock push subscription.
+
+The scheduler command below can send real reminders to all eligible phones. Use it only when you intend to send those reminders.
 ```sh
 curl -X POST https://YOUR-PROJECT.supabase.co/functions/v1/send-reminders -H "x-cron-secret: THE-CRON-SECRET"
 ```
@@ -79,7 +85,6 @@ and the app build variable), plus the following.
        '{"Content-Type":"application/json","x-webhook-secret":"THE-WEBHOOK-SECRET"}', '{}', '5000');
    ```
    (This is what Database > Webhooks creates in the dashboard. Use whichever you prefer.)
-4. Each person turns it on in the app: Activity tab, "Notify me about likes and comments". On iPhone this only works from the
-   Home Screen app.
+4. On the Activity tab, tap **Push off** to enable likes and comments. This switch has its own server registration and leaves partner alerts unchanged. On iPhone, open the Home Screen app first.
 
 The in-app list and the badge on the Activity tab work without any of this; only the phone push needs it.

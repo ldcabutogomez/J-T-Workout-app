@@ -56,7 +56,8 @@ export type PushSupport = 'ready' | 'needs-install' | 'unsupported' | 'denied';
 
 /** Whether this phone can receive push right now, and if not, why. iPhone only allows it from the Home Screen. */
 export function pushSupport(): PushSupport {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('Notification' in window)) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'unsupported';
+  if (!('serviceWorker' in navigator) || !('Notification' in window)) {
     const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
     const standalone = window.matchMedia?.('(display-mode: standalone)').matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
     return ios && !standalone ? 'needs-install' : 'unsupported';
@@ -72,7 +73,17 @@ export function urlBase64ToUint8Array(base64: string): Uint8Array {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
-async function call(config: CloudConfig, body: unknown, fetchImpl: typeof fetch): Promise<unknown> {
+interface PushResult {
+  ok: boolean;
+  status?: string;
+  registered?: boolean;
+  refreshKeys?: boolean;
+  prefs?: PushPrefs;
+  reminderTime?: string;
+  trainDays?: number[];
+  tz?: string;
+}
+export async function callPush(config: CloudConfig, body: unknown, fetchImpl: typeof fetch = fetch): Promise<PushResult> {
   const response = await fetchImpl(`${config.url}/functions/v1/push-api`, {
     method: 'POST',
     headers: {
@@ -81,6 +92,8 @@ async function call(config: CloudConfig, body: unknown, fetchImpl: typeof fetch)
       ...(config.anonKey.startsWith('eyJ') ? { Authorization: `Bearer ${config.anonKey}` } : {}),
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+    keepalive: true,
   });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
@@ -88,7 +101,9 @@ async function call(config: CloudConfig, body: unknown, fetchImpl: typeof fetch)
     if (detail.includes('pairing full')) throw new Error('That pairing already has two phones with notifications.');
     throw new Error(`Notifications failed (${response.status}).`);
   }
-  return response.json().catch(() => null);
+  const result = await response.json().catch(() => null);
+  if (result?.ok !== true) throw new Error('The notification service did not confirm the request.');
+  return result;
 }
 
 export interface PushContext {
@@ -101,42 +116,67 @@ export interface PushContext {
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
-/** Asks permission (must be called from a tap), subscribes this phone and saves the subscription server-side. */
-export async function enablePush(ctx: PushContext, settings: PushSettings, fetchImpl: typeof fetch = fetch): Promise<void> {
+// Both categories use the same browser subscription. Never unsubscribe it when
+// turning one category off. Only a tap is allowed to prompt for permission.
+export async function phoneSubscription(mode: 'check' | 'repair' | 'enable'): Promise<PushSubscription | null> {
   const key = readVapidKey();
   if (!key) throw new Error('Push is not configured in this build.');
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error('Notifications were not allowed. You can allow them in your phone settings.');
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = (await registration.pushManager.getSubscription())
-    ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) as BufferSource });
-  await saveSubscription(ctx, settings, subscription, fetchImpl);
+  if (mode === 'enable' && Notification.permission === 'default') await Notification.requestPermission();
+  if (Notification.permission !== 'granted') {
+    if (mode === 'check') return null;
+    throw new Error('Allow notifications for J&T in your phone settings.');
+  }
+  let timeout: number | undefined;
+  try {
+    const manager = await Promise.race([
+      navigator.serviceWorker.ready.then(r => r.pushManager),
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(() => reject(new Error('Open J&T online to finish setting up notifications.')), 10_000);
+      }),
+    ]);
+    const subscription = await manager.getSubscription();
+    if (subscription || mode === 'check') return subscription;
+    return await manager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) as BufferSource });
+  } finally { window.clearTimeout(timeout); }
 }
 
-async function saveSubscription(ctx: PushContext, settings: PushSettings, subscription: PushSubscription, fetchImpl: typeof fetch) {
-  await call(ctx.config, {
-    action: 'save',
-    code: ctx.code,
-    device: ctx.deviceId,
-    subscription: subscription.toJSON(),
+export async function saveSubscription(ctx: PushContext, settings: PushSettings, subscription: PushSubscription, fetchImpl: typeof fetch = fetch) {
+  await callPush(ctx.config, {
+    action: 'save', code: ctx.code, device: ctx.deviceId, subscription: subscription.toJSON(),
     settings: { tz: timeZone(), reminderTime: settings.reminderTime, trainDays: ctx.trainDays, prefs: settings.prefs },
   }, fetchImpl);
 }
 
-/** Re-sends the choices (reminder time, toggles, training days, time zone) for a phone that is already subscribed. */
-export async function syncPushSettings(ctx: PushContext, settings: PushSettings, fetchImpl: typeof fetch = fetch): Promise<void> {
-  if (pushSupport() === 'unsupported' || !('serviceWorker' in navigator)) return;
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.getSubscription();
-  if (subscription) await saveSubscription(ctx, settings, subscription, fetchImpl);
+export async function checkPartnerRegistration(ctx: PushContext, local: PushSettings) {
+  if (pushSupport() !== 'ready' || Notification.permission !== 'granted') return { settings: local, connected: false };
+  const subscription = await phoneSubscription(local.enabled ? 'repair' : 'check');
+  if (!subscription) return { settings: local, connected: false };
+  const result = await callPush(ctx.config, {
+    action: 'status', code: ctx.code, device: ctx.deviceId, endpoint: subscription.endpoint, keys: subscription.toJSON().keys,
+  });
+  if (!result.registered && !local.enabled) return { settings: local, connected: false };
+  // An existing, verified endpoint can also restore choices if local preferences were lost.
+  const settings = local.enabled ? local : {
+    enabled: true, reminderTime: result.reminderTime ?? local.reminderTime,
+    prefs: { ...local.prefs, ...result.prefs },
+  };
+  if (!result.registered || result.refreshKeys || result.tz !== timeZone() || result.trainDays?.join() !== ctx.trainDays.join() ||
+      result.reminderTime !== settings.reminderTime ||
+      Object.entries(settings.prefs).some(([k, v]) => result.prefs?.[k as keyof PushPrefs] !== v)) {
+    await saveSubscription(ctx, settings, subscription);
+  }
+  return { settings, connected: true };
 }
 
 export async function disablePush(ctx: Pick<PushContext, 'config' | 'code' | 'deviceId'>, fetchImpl: typeof fetch = fetch): Promise<void> {
-  try {
-    const registration = await navigator.serviceWorker.ready;
-    await (await registration.pushManager.getSubscription())?.unsubscribe();
-  } catch { /* the server copy is removed below either way */ }
-  await call(ctx.config, { action: 'delete', code: ctx.code, device: ctx.deviceId }, fetchImpl);
+  await callPush(ctx.config, { action: 'delete', code: ctx.code, device: ctx.deviceId }, fetchImpl);
+}
+
+export async function testPartnerPush(ctx: PushContext) {
+  const subscription = await phoneSubscription('check');
+  if (!subscription) return 'missing';
+  const result = await callPush(ctx.config, { action: 'test', code: ctx.code, device: ctx.deviceId, endpoint: subscription.endpoint });
+  return result.status;
 }
 
 export type PartnerEvent = 'trained' | 'pr' | 'badge' | 'taunt';
@@ -151,5 +191,5 @@ export function notifyPartner(
   fetchImpl: typeof fetch = fetch,
 ): void {
   if (!config || !code) return;
-  void call(config, { action: 'notify', code, device: deviceId, kind, detail: detail?.slice(0, 40) }, fetchImpl).catch(() => undefined);
+  void callPush(config, { action: 'notify', code, device: deviceId, kind, detail: detail?.slice(0, 40) }, fetchImpl).catch(() => undefined);
 }
