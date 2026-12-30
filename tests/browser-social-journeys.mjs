@@ -8,10 +8,12 @@ import { runInNewContext } from 'node:vm';
 import { chromium, webkit } from 'playwright';
 import { register } from 'tsx/esm/api';
 import { build, preview } from 'vite';
+import { readRecords } from './recordSnapshot.mjs';
 
 register();
-const { profile } = await import('./helpers.ts');
-const lifter = profile({ id: 'local', name: 'Casey', gender: 'female', tone: 'off', hapticsEnabled: false, soundEnabled: false });
+const { profile, completeSession } = await import('./helpers.ts');
+const lifter = profile({ id: 'local', cycleId: 'c2', name: 'Casey', gender: 'female', tone: 'off', hapticsEnabled: false, soundEnabled: false });
+const priorWorkout = { ...completeSession({ ...lifter, cycleId: 'c1' }, 1, 1, Date.now() - 86400000), sessionId: 'qa-shared' };
 const outDir = await mkdtemp(join(tmpdir(), 'jnt2-social-'));
 const engine = process.env.JNT2_WEBKIT === '1' ? webkit : chromium;
 const fixtures = '/social-fixture';
@@ -103,7 +105,8 @@ try {
   const messages = [{ id: 'm1', sender_id: 'partner', body: 'Meet at six?', created_at: date }];
   const requests = [];
   let holdMessages = false;
-  const messagesReady = Promise.withResolvers();
+  let messagesReady = Promise.withResolvers();
+  let deleted = false;
   let failComment = true;
   let failMessage = true;
   await context.route('**/*', async route => {
@@ -117,7 +120,11 @@ try {
     const reply = json => route.fulfill({ json });
     requests.push({ path, method, body, query: Object.fromEntries(url.searchParams) });
     if (path === 'community_members') return reply(method === 'GET' ? [] : null);
-    if (path === 'community_feed') return reply([post, own]);
+    if (path === 'community_feed') return reply(deleted ? [post] : [post, own]);
+    if (path === 'activities' && method === 'DELETE') {
+      deleted = true;
+      return reply([{ source_id: 'w:' + priorWorkout.sessionId }]);
+    }
     if (path === 'my_activity_notifications') return reply([{
       kind: 'comment', activity_id: 'mine', actor_id: 'partner', actor_name: 'Taylor',
       body: 'Well done', title: 'Squat', created_at: date,
@@ -148,7 +155,7 @@ try {
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/version.json');
-  await page.evaluate(async ({ lifter, account }) => {
+  await page.evaluate(async ({ lifter, account, priorWorkout }) => {
     localStorage.setItem('jnt2_locked_profile', lifter.id);
     localStorage.setItem('jnt2_last_backup_at', String(Date.now()));
     localStorage.setItem('jnt2_auth_session', JSON.stringify({
@@ -160,14 +167,14 @@ try {
         const db = req.result;
         db.createObjectStore('profiles', { keyPath: 'id' }).put(lifter);
         db.createObjectStore('activeSessions', { keyPath: 'profileId' });
-        db.createObjectStore('sessions', { keyPath: 'sessionId' });
+        db.createObjectStore('sessions', { keyPath: 'sessionId' }).put(priorWorkout);
         db.createObjectStore('demoSessions', { keyPath: 'sessionId' });
         db.createObjectStore('runs', { keyPath: 'runId' });
       };
       req.onerror = () => reject(req.error);
       req.onsuccess = () => { req.result.close(); resolve(); };
     });
-  }, { lifter, account });
+  }, { lifter, account, priorWorkout });
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
   const calls = path => requests.filter(item => item.path === path);
   const mine = page.locator('#post-mine');
@@ -249,14 +256,15 @@ try {
   holdMessages = true;
   const messageList = request => request.url().endsWith('/dm_message_list');
   const pending = page.waitForRequest(messageList);
-  const response = page.waitForResponse(messageList);
   await page.getByRole('button', { name: /Taylor/ }).tap();
   await pending;
   await dm.fill('Unsent reply');
   const reads = calls('mark_dm_read').length;
   await notify(target, page);
+  const feed = page.getByRole('tab', { name: 'Feed' });
+  assert.equal(await feed.getAttribute('aria-selected'), 'true');
   await mine.getByText('Well done', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('tab', { name: 'Feed' }).getAttribute('aria-selected'), 'true');
+  const response = page.waitForResponse(messageList);
   holdMessages = false;
   messagesReady.resolve();
   await (await response).finished();
@@ -264,11 +272,36 @@ try {
   await notify(target, page);
   await button('Hide comments', mine).waitFor();
   assert.equal(calls('mark_dm_read').length, reads);
+  await feed.tap();
+
+  // Simulate a phone backgrounding the app before the reopened thread loads.
+  holdMessages = true;
+  messagesReady = Promise.withResolvers();
+  const reloading = page.waitForRequest(messageList);
   await page.getByRole('tab', { name: 'Messages' }).tap();
-  await page.locator('.activity-messages p').filter({ hasText: /^Six works$/ }).waitFor();
   assert.equal(await dm.inputValue(), 'Unsent reply');
+  await reloading;
   assert.equal(calls('send_dm').length, 2);
-  console.log('PASS Activity notification opens Feed from Messages, repeated tap, no hidden read and unsent reply restored');
+  console.log('PASS Activity opens Feed, repeated push and Feed tap preserve the unsent reply without a hidden read');
+  const visibility = state => page.evaluate(state => {
+    Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+    Object.defineProperty(document, 'hidden', { value: state !== 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await visibility('hidden');
+  const backgroundResponse = page.waitForResponse(messageList);
+  holdMessages = false;
+  messagesReady.resolve();
+  await (await backgroundResponse).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(calls('mark_dm_read').length, reads);
+  const acknowledged = page.waitForResponse(response => response.url().endsWith('/mark_dm_read'));
+  await visibility('visible');
+  await acknowledged;
+  await page.locator('.activity-messages p').filter({ hasText: /^Six works$/ }).waitFor();
+  assert.equal(calls('mark_dm_read').length, reads + 1);
+  assert.equal(await dm.inputValue(), 'Unsent reply');
+  console.log('PASS delayed response while backgrounded stays unread until the conversation is visible again');
   await dm.fill('');
   page.once('dialog', dialog => dialog.dismiss());
   await button('Block Taylor').tap();
@@ -282,6 +315,25 @@ try {
 
   await notify(target, page);
   await mine.getByText('Well done', { exact: true }).waitFor();
+
+  const beforeDelete = await readRecords(page);
+  assert.equal(beforeDelete.sessions[0].sessionId, priorWorkout.sessionId);
+  const remove = button('Delete your post', mine);
+  assert.equal(await button('Delete your post', other).count(), 0);
+  page.once('dialog', dialog => dialog.dismiss());
+  await remove.tap();
+  await remove.waitFor();
+  assert.equal(calls('activities').length, 0);
+  page.once('dialog', dialog => dialog.accept());
+  await tapAndObserve(remove, 'activities', 'DELETE');
+  assert.deepEqual(calls('activities')[0].query, { id: 'eq.mine', user_id: 'eq.' + account, select: 'source_id' });
+  await mine.waitFor({ state: 'detached' });
+  await other.waitFor();
+  await page.waitForFunction(source => Object.keys(localStorage).some(key =>
+    key.startsWith('jnt2_activity_delivery_') && JSON.parse(localStorage.getItem(key))?.[source]?.state === 'private'
+  ), 'w:' + priorWorkout.sessionId);
+  assert.deepEqual(await readRecords(page), beforeDelete);
+  console.log('PASS cancel and confirm owner-only post deletion, return workout to private and retain all local records');
 
   await notify('./?open=together', page);
   await page.locator('nav [aria-current="page"]').filter({ hasText: 'Together' }).waitFor();
@@ -299,7 +351,7 @@ try {
     assert.equal(await button('Today').getAttribute('aria-current'), 'page');
     assert.equal(await first.inputValue(), '123');
   }
-  assert.equal(calls('activities').length, 0);
+  assert.equal(calls('activities').length, 1);
   console.log('PASS open workout and pending input protected from Activity and Together notifications');
   assert.deepEqual(errors, []);
 } finally {

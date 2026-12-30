@@ -293,7 +293,7 @@ export function ActivityTab({ community, config, memberName, me, focus, onPrevie
     <div>
       <h1 className="coast-title">Activity</h1>
       <div className="activity-tabs" role="tablist" aria-label="Community sections">
-        <button role="tab" aria-selected={!messages} onClick={() => setSection('feed')}>Feed</button>
+        <button role="tab" aria-selected={!messages} onClick={() => { if (messages) setSection('feed'); }}>Feed</button>
         <button role="tab" aria-selected={Boolean(messages)} disabled={!config} onClick={() => setSection('messages')}>Messages</button>
       </div>
       {config && section !== 'feed' && (

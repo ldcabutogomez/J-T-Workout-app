@@ -29,9 +29,9 @@ export function DirectMessages({ config, community, visible }: { config: CloudCo
 
   const refresh = useCallback(async () => {
     const ticket = reading.current;
-    if (!ticket) return;
+    if (!ticket || document.visibilityState !== 'visible') return;
     const view = generation.current;
-    const current = () => ticket === reading.current && generation.current === view;
+    const current = () => ticket === reading.current && generation.current === view && document.visibilityState === 'visible';
     try {
       const auth = await session?.();
       if (!auth || !current()) return;
@@ -51,10 +51,18 @@ export function DirectMessages({ config, community, visible }: { config: CloudCo
   }, [config, activeId, session]);
   useEffect(() => {
     if (!visible) return;
-    reading.current = Symbol();
-    void refresh();
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 8000);
-    return () => { reading.current = null; window.clearInterval(timer); };
+    const onVisibility = () => {
+      reading.current = document.visibilityState === 'visible' ? Symbol() : null;
+      if (reading.current) void refresh();
+    };
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(refresh, 8000);
+    return () => {
+      reading.current = null;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
   }, [refresh, visible]);
   useEffect(() => () => { ++generation.current; }, []);
 

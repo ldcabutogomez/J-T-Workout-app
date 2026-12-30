@@ -283,7 +283,35 @@ try {
   await page.waitForFunction(() => document.activeElement.closest('.together-invite'));
   assert.equal(await page.evaluate(() => localStorage.getItem('jnt2_partner_plan')), null);
   assert.deepEqual(errors, []);
-  console.log('PASS unpaired invitations, clipboard fallback, calendar day shortcuts, phone linking and keyboard navigation');
+  console.log('PASS unpaired invitations, clipboard fallback, calendar day shortcuts, link focus and keyboard navigation');
+
+  const pairingState = () => page.evaluate(() => [
+    localStorage.getItem('jnt2_pair_code'), localStorage.getItem('jnt2_sync_profile'),
+  ]);
+  const pair = page.getByLabel('Partner code', { exact: true });
+  await pair.fill('bad');
+  await go('Join');
+  await page.getByText(/That code does not look right/).waitFor();
+  assert.equal((await pairingState())[0], null);
+  await pair.fill('abcde-23456');
+  await go('Join');
+  await control('Unlink').waitFor();
+  assert.deepEqual(await pairingState(), ['ABCDE23456', lifter.id]);
+  await page.reload();
+  await go('Together');
+  await control('Unlink').waitFor();
+  assert.deepEqual(await pairingState(), ['ABCDE23456', lifter.id]);
+  page.once('dialog', dialog => dialog.accept());
+  await go('Unlink');
+  await control('Create a code').waitFor();
+  assert.equal((await pairingState())[0], null);
+  await go('Create a code');
+  await control('Unlink').waitFor();
+  const [generated, owner] = await pairingState();
+  assert.match(generated, /^[A-HJ-NP-Z2-9]{10}$/);
+  assert.equal(owner, lifter.id);
+  assert.deepEqual(errors, []);
+  console.log('PASS reject invalid code, normalize and join, persist link, unlink and generate a code for this profile');
 } finally {
   await browser?.close();
   await server?.close();
