@@ -50,6 +50,19 @@ try {
     };
     open.onsuccess = () => open.result.close();
   }, { lifter, draft, other, history });
+  await context.addInitScript(() => {
+    window.locks = [];
+    Object.defineProperty(navigator, 'wakeLock', { value: {
+      async request(kind) {
+        window.locks.push(kind);
+        if (window.locks.length === 1) throw new DOMException('Synthetic refusal', 'NotAllowedError');
+        const lock = new EventTarget();
+        lock.release = async () => { window.locks.push('released'); lock.dispatchEvent(new Event('release')); };
+        window.currentLock = lock;
+        return lock;
+      },
+    } });
+  });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -61,6 +74,19 @@ try {
   };
   await page.goto(origin);
   await dock.waitFor();
+  // A refused request must leave the workout usable. Reacquire after OS release
+  // on foregrounding and avoid a second lock on duplicate visibility events.
+  const locks = () => page.evaluate(() => window.locks);
+  await page.waitForFunction(() => window.locks.length === 1);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => !!window.currentLock);
+  await page.evaluate(async () => {
+    await window.currentLock.release();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.deepEqual(await locks(), ['screen', 'screen', 'released', 'screen']);
   for (const mode of ['Focus mode', 'Full view']) {
     for (const name of ['Open exercise navigator', 'Open rest timer', 'Pause workout', mode]) {
       await button(name).waitFor();
@@ -93,7 +119,13 @@ try {
     await tap('Pause workout');
     await page.getByRole('dialog', { name: 'Workout paused' }).waitFor();
     assert.ok(await page.locator('.workout-controls').evaluate(el => !!el.closest('[inert]')));
+    await page.waitForFunction(() => window.locks.at(-1) === 'released');
+    const paused = await locks();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    assert.deepEqual(await locks(), paused);
     await tap('Resume workout');
+    await page.waitForFunction(() => window.locks.at(-1) === 'screen');
+    assert.deepEqual(await locks(), [...paused, 'screen']);
     await tap('Together');
     await dock.waitFor({ state: 'detached' });
     await tap('Today');
@@ -102,6 +134,7 @@ try {
     await button(mode === 'Full view' ? 'Focus mode' : 'Full view').waitFor();
     await shot('top-' + mode);
   }
+  console.log('PASS screen wake lock refusal, reacquisition, release on pause and single resume');
   console.log('PASS compact dock controls, targets, pause lock and Together in Full and Focus at four widths');
   await tap('Settings');
   await button('Export').waitFor();

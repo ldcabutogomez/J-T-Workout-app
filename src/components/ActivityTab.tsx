@@ -221,11 +221,16 @@ export function ActivityTab({ community, config, memberName, me, focus, onPrevie
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [filter, setFilter] = useState<'all' | 'mine'>('all');
-  const [section, setSection] = useState<'feed' | 'messages'>('feed');
+  const [section, setSection] = useState<'feed' | 'messages' | 'post'>('feed');
   const [local, setLocal] = useState<{ id: string; n: number } | null>(null);
   const target = local && (!focus || local.n >= focus.n) ? local : focus ?? null;
-  // Everyone's posts, so the one being opened is never filtered out.
-  useEffect(() => { if (target) setFilter('all'); }, [target?.n]);
+  // A notification opens the feed even from Messages. Keep the interrupted
+  // conversation in memory until the user returns or leaves this account.
+  useEffect(() => {
+    if (!target) return;
+    setFilter('all');
+    setSection(current => current === 'messages' ? 'post' : current);
+  }, [target]);
   const input = 'field';
   const button = 'min-h-11 px-3 py-2 rounded-xl text-sm font-semibold';
 
@@ -291,9 +296,12 @@ export function ActivityTab({ community, config, memberName, me, focus, onPrevie
         <button role="tab" aria-selected={!messages} onClick={() => setSection('feed')}>Feed</button>
         <button role="tab" aria-selected={Boolean(messages)} disabled={!config} onClick={() => setSection('messages')}>Messages</button>
       </div>
-      {messages ? (
-        <div className="activity-messages"><DirectMessages config={messages} community={community} /></div>
-      ) : (
+      {config && section !== 'feed' && (
+        <div className="activity-messages" hidden={!messages}>
+          <DirectMessages config={config} community={community} visible={Boolean(messages)} />
+        </div>
+      )}
+      {!messages && (
         <div className="coast-columns activity-columns">
           <div className="coast-stack">
             <div className="flex items-center justify-between gap-2">

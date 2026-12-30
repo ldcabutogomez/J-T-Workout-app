@@ -6,7 +6,7 @@ import type { AuthSession } from '../sync/auth';
 import { blockCommunityUser, DIRECT_MESSAGE_MAX, listConversations, listMessages, markConversationRead, reportDirectMessage, sendDirectMessage, startConversation, type DirectConversation, type DirectMessage } from '../sync/messages';
 import { Avatar } from './Avatar';
 
-export function DirectMessages({ config, community }: { config: CloudConfig; community: CommunityState }) {
+export function DirectMessages({ config, community, visible }: { config: CloudConfig; community: CommunityState; visible: boolean }) {
   const [conversations, setConversations] = useState<DirectConversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<DirectMessage[]>([]);
@@ -15,6 +15,9 @@ export function DirectMessages({ config, community }: { config: CloudConfig; com
   const [busy, setBusy] = useState(false);
   const session = community.sessionForMessages;
   const generation = useRef(0);
+  // Invalidate delayed inbox reads when a post interrupts the conversation.
+  // An explicitly sent message may still finish while its draft is hidden.
+  const reading = useRef<symbol | null>(null);
   const open = (id: string | null) => {
     ++generation.current;
     setMessages([]);
@@ -25,29 +28,35 @@ export function DirectMessages({ config, community }: { config: CloudConfig; com
   };
 
   const refresh = useCallback(async () => {
+    const ticket = reading.current;
+    if (!ticket) return;
     const view = generation.current;
+    const current = () => ticket === reading.current && generation.current === view;
     try {
       const auth = await session?.();
-      if (!auth || generation.current !== view) return;
+      if (!auth || !current()) return;
       const list = await listConversations(config, auth);
-      if (generation.current !== view) return;
+      if (!current()) return;
       setConversations(list);
       if (activeId) {
         const rows = await listMessages(config, auth, activeId);
-        if (generation.current !== view) return;
+        if (!current()) return;
         setMessages(rows);
         await markConversationRead(config, auth, activeId);
       }
-      if (generation.current === view) setError(null);
+      if (current()) setError(null);
     } catch (e) {
-      if (generation.current === view) setError((e as Error).message);
+      if (current()) setError((e as Error).message);
     }
   }, [config, activeId, session]);
   useEffect(() => {
+    if (!visible) return;
+    reading.current = Symbol();
     void refresh();
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 8000);
-    return () => { ++generation.current; window.clearInterval(timer); };
-  }, [refresh]);
+    return () => { reading.current = null; window.clearInterval(timer); };
+  }, [refresh, visible]);
+  useEffect(() => () => { ++generation.current; }, []);
 
   const perform = async <T,>(request: (auth: AuthSession) => Promise<T>, done: (result: T) => void) => {
     if (busy) return;

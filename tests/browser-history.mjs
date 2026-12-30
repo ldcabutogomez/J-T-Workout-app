@@ -34,7 +34,7 @@ try {
     assert.ok(size[0] <= size[1] + 1, JSON.stringify(size));
   };
   const lifters = [
-    profile({ id: 'owner-a', name: 'Casey', cycleId: 'c3', gender: 'female', appearanceMode: 'dark' }),
+    profile({ id: 'owner-a', name: 'Casey', cycleId: 'c11', gender: 'female', appearanceMode: 'dark' }),
     profile({ id: 'owner-b', name: 'Jamie', gender: 'male', appearanceMode: 'light' }),
   ];
   const now = Date.parse('2026-12-28T15:00Z');
@@ -59,7 +59,28 @@ try {
         const profiles = db.createObjectStore('profiles', { keyPath: 'id' });
         lifters.forEach(lifter => profiles.put(lifter));
         const records = db.createObjectStore('sessions', { keyPath: 'sessionId' });
-        sessions.forEach(session => records.put(session));
+        // Extend the fixture inside the browser to avoid transferring ten full cycles
+        // over the test protocol. Unique notes, partials and rollovers stay in cycle 1.
+        for (let i = 0; i < 480; i++) {
+          const slot = i % 48;
+          const sample = sessions[i < sessions.length ? i : slot];
+          const row = i < sessions.length ? sample : structuredClone(sample);
+          row.sessionId = 'history-' + i;
+          row.cycleId = 'c' + (1 + Math.floor(i / 48));
+          if (i >= sessions.length) {
+            delete row.note;
+            delete row.rollover;
+            for (const ex of row.exercises) delete ex.userNote;
+            row.status = 'completed';
+            row.isPartial = false;
+          }
+          const delta = now - (480 - i) * 86400000 - row.startTime;
+          row.startTime += delta;
+          row.updatedTime += delta;
+          row.completedTime += delta;
+          for (const ex of row.exercises) for (const set of ex.sets) if (set.timestamp) set.timestamp += delta;
+          records.put(row);
+        }
         db.createObjectStore('activeSessions', { keyPath: 'profileId' });
         db.createObjectStore('runs', { keyPath: 'runId' });
         db.createObjectStore('demoSessions', { keyPath: 'sessionId' });
@@ -89,6 +110,9 @@ try {
   const cycle = section.getByLabel('Show cycle');
   await rows.first().waitFor();
   assert.equal(await rows.count(), 20);
+  await section.getByText('Showing 20 of 480 sessions').waitFor();
+  await button('Show 20 older sessions').tap();
+  assert.equal(await rows.count(), 40);
   for (const term of ['sUnriSe', 'pin 7', 'press']) {
     await search.fill(term);
     await rows.first().waitFor();

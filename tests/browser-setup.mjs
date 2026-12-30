@@ -2,6 +2,7 @@
 // the long workout flow in browser.mjs.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { readRecords } from './recordSnapshot.mjs';
 import { assertNoHorizontalClipping, logAndWait, lockedContext, origin, stopPreview, waitForPreview } from './browserHelpers.mjs';
 
 let browser;
@@ -86,6 +87,39 @@ try {
   await runPage.reload({ waitUntil: 'networkidle' });
   await runPage.getByRole('button', { name: 'Program' }).click();
   assert.equal(await runPage.locator('[data-day="2024-05-13"] [data-run-dot][data-state="done"]').count(), 1, 'the run survives a reload');
+  // Cancel, abort the actual IndexedDB delete, then retry. No lifting or other owner data should change.
+  const prior = await readRecords(runPage);
+  assert.equal(prior.runs.length, 1);
+  await runPage.getByRole('button', { name: 'Progress' }).click();
+  const remove = runProgress.getByRole('button', { name: /Delete .* run from/ });
+  runPage.once('dialog', prompt => prompt.dismiss());
+  await remove.click();
+  assert.deepEqual(await readRecords(runPage), prior);
+  await runPage.evaluate(() => {
+    const original = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (key) {
+      const request = original.call(this, key);
+      if (this.name === 'runs') {
+        IDBObjectStore.prototype.delete = original;
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  runPage.once('dialog', prompt => prompt.accept());
+  await remove.click();
+  await runPage.getByText(/Run delete failed/).waitFor();
+  assert.deepEqual(await readRecords(runPage), prior);
+  runPage.once('dialog', prompt => prompt.accept());
+  await remove.click();
+  await runPage.getByText('Run deleted.', { exact: true }).waitFor();
+  await remove.waitFor({ state: 'detached' });
+  await runPage.reload({ waitUntil: 'networkidle' });
+  await runPage.getByRole('button', { name: 'Program' }).click();
+  await runPage.locator('[data-day="2024-05-13"]').first().waitFor();
+  assert.equal(await runPage.locator('[data-day="2024-05-13"] [data-run-dot][data-state="done"]').count(), 0);
+  assert.deepEqual(await readRecords(runPage), { ...prior, runs: [] });
+  console.log('PASS run deletion cancel, failed write, retry and calendar cleanup with lifting data unchanged');
   await runContext.close();
 
   // Starting another cycle from Settings: review, new maxes, dates, confirm; the old cycle is closed and Week 1 is next again.

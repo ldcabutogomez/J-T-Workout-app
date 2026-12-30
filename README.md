@@ -117,7 +117,8 @@ npm run typecheck       # TypeScript
 npm test                # prescription, engine, storage, and message tests
 npm run build           # production bundle in dist/
 npm run preview         # serve the production build on 127.0.0.1:4173
-npm run test:browser    # production workflow + refresh/offline browser test
+npm run test:browser    # full Chromium regression suite
+npm run test:webkit     # suites with explicit WebKit support
 ```
 
 Run `npm run build` before `npm run test:browser`. Playwright may require its Chromium binary on a fresh machine (`npx playwright install chromium`).
@@ -134,17 +135,6 @@ The automated suite independently transcribes workbook expectations and checks a
 
 The in-app Workbook Mapping screen contains isolated, non-destructive smoke checks only. It does not write to workout storage and does not claim to prove workbook fidelity.
 
-Verified here:
-
-- TypeScript check and automated Node test suite.
-- Production Vite build.
-- Desktop Chromium at a 390×844 viewport: setup → start → log → refresh/resume → complete → history.
-- The same production build: service-worker cache, offline reopen, offline log, and offline refresh/restore.
-
-Not performed:
-
-- Installation or hands-on testing on a physical iPhone or Android phone.
-- Cross-browser PWA testing outside desktop Chromium.
-- Resolution of the two Week 12 source contradictions; those remain explicit manual decisions.
+The [QA coverage matrix](docs/QA_COVERAGE.md) links workflows to test files, describes the synthetic data setup, and lists the real-device and service checks that automation leaves open. Chromium runs the full browser suite. WebKit runs the suites that support it. The two documented Week 12 workbook contradictions remain manual programming decisions.
 
 See [docs/SOURCE_MAPPING.md](docs/SOURCE_MAPPING.md) for the cell-level mapping and ambiguity record.
